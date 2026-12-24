@@ -37,7 +37,6 @@ export default async function PublicFormPage({ params }: Props) {
         <Suspense fallback={null}>
           <PublicFormClient slug={slug} form={form} />
         </Suspense>
-        <p className="mt-6 text-center text-xs text-slate-400">Built with Smart Form Builder</p>
       </div>
     </div>
   );

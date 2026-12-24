@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import { app, resetDb } from "./helpers";
+import { createApp } from "../src/app";
+import { createUser } from "../src/lib/users";
 
 beforeEach(async () => {
   await resetDb();
@@ -9,18 +11,18 @@ beforeEach(async () => {
 const credentials = { name: "Ada Lovelace", email: "ada@example.com", password: "correcthorse123" };
 
 describe("auth", () => {
-  it("registers a new user and returns an access token + user profile", async () => {
-    const res = await request(app).post("/api/auth/register").send(credentials);
-    expect(res.status).toBe(201);
+  it("logs in and returns an access token + user profile", async () => {
+    await createUser(credentials);
+    const res = await request(app).post("/api/auth/login").send(credentials);
+    expect(res.status).toBe(200);
     expect(res.body.user.email).toBe(credentials.email);
     expect(res.body.accessToken).toBeTypeOf("string");
     expect(res.headers["set-cookie"]?.[0]).toMatch(/sfb_refresh=/);
   });
 
-  it("rejects registering the same email twice", async () => {
-    await request(app).post("/api/auth/register").send(credentials);
-    const res = await request(app).post("/api/auth/register").send(credentials);
-    expect(res.status).toBe(409);
+  it("has no public sign-up", async () => {
+    const res = await request(createApp()).post("/api/auth/register").send(credentials);
+    expect(res.status).toBe(404);
   });
 
   it("rejects login with a wrong password", async () => {

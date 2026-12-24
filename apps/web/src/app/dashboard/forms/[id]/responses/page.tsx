@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { isLayoutField } from "@sfb/shared";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Download, Search, Trash2 } from "lucide-react";
@@ -14,11 +15,15 @@ import { StatusBadge } from "@/components/StatusBadge";
 function ResponsesContent() {
   const params = useParams<{ id: string }>();
   const [search, setSearch] = useState("");
-  const { form, responses, loading, error, deleteResponse, exportCsv } = useResponses(params.id, search);
+  const { form, responses, total, page, pageCount, setPage, loading, error, deleteResponse, exportCsv } = useResponses(
+    params.id,
+    search,
+  );
   const [responsePendingDelete, setResponsePendingDelete] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const orderedFields = form?.fields ?? [];
+  // Headings, page breaks and text blocks never have answers.
+  const orderedFields = (form?.fields ?? []).filter((f) => !isLayoutField(f.type));
 
   async function handleConfirmDelete() {
     if (!responsePendingDelete) return;
@@ -39,7 +44,7 @@ function ResponsesContent() {
         </Link>
         <div>
           <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">{form?.title ?? "Responses"}</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">{responses.length} response{responses.length === 1 ? "" : "s"}</p>
+          <p className="text-sm text-slate-500 dark:text-slate-400">{total} response{total === 1 ? "" : "s"}</p>
         </div>
       </div>
 
@@ -96,6 +101,7 @@ function ResponsesContent() {
                       </td>
                     ))}
                     <td className="px-4 py-3 text-right">
+                      {form?.canDelete && (
                       <button
                         type="button"
                         onClick={() => setResponsePendingDelete(response.id)}
@@ -104,12 +110,27 @@ function ResponsesContent() {
                       >
                         <Trash2 size={14} />
                       </button>
+                      )}
                     </td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {pageCount > 1 && (
+        <div className="mt-4 flex items-center justify-end gap-3 text-sm text-slate-500 dark:text-slate-400">
+          <button type="button" className="btn-secondary text-sm disabled:opacity-40" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+            Previous
+          </button>
+          <span>
+            Page {page} of {pageCount}
+          </span>
+          <button type="button" className="btn-secondary text-sm disabled:opacity-40" disabled={page >= pageCount} onClick={() => setPage(page + 1)}>
+            Next
+          </button>
         </div>
       )}
 

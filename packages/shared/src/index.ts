@@ -1,6 +1,9 @@
 // Shared types used by both apps/api and apps/web.
 // Keep this dependency-free (no Prisma/Express/React imports) so both apps can import it directly.
 
+export { evaluateFormula } from "./formula";
+export { remapFieldRefs } from "./refs";
+
 export const FIELD_TYPES = [
   "TEXT",
   "PARAGRAPH",
@@ -204,6 +207,17 @@ export function isRepeaterAnswerComplete(rawValue: string | undefined): boolean 
   return Array.isArray(rows) && rows.length > 0;
 }
 
+// An Address is stored as JSON, so an all-blank one is still a non-empty
+// string — at least one part has to be filled in to count.
+function isAddressAnswerComplete(rawValue: string | undefined): boolean {
+  if (!rawValue) return false;
+  try {
+    return Object.values(JSON.parse(rawValue) as Record<string, string>).some((v) => String(v).trim());
+  } catch {
+    return false;
+  }
+}
+
 // Whether `value` counts as a real answer to `field`, for required-field
 // validation. Almost every type is just "non-empty string", but Matrix needs
 // every row answered and Repeater needs at least one row — used identically
@@ -212,6 +226,7 @@ export function isRepeaterAnswerComplete(rawValue: string | undefined): boolean 
 export function isFieldAnswerComplete(field: Pick<FieldDto, "type" | "config">, value: string | undefined): boolean {
   if (field.type === "MATRIX") return isMatrixAnswerComplete(field.config.matrixRows ?? [], value);
   if (field.type === "REPEATER") return isRepeaterAnswerComplete(value);
+  if (field.type === "ADDRESS") return isAddressAnswerComplete(value);
   return !!value?.trim();
 }
 
@@ -264,6 +279,27 @@ export function getFieldValidationError(field: Pick<FieldDto, "type" | "config">
     if (config.max !== undefined && n > config.max) return `Must be at most ${config.max}`;
   }
 
+  // Choice answers must be one of the configured options.
+  const allowed = config.options?.map((o) => o.value);
+  if (allowed && (type === "DROPDOWN" || type === "RADIO") && !allowed.includes(value)) {
+    return "Choose one of the listed options";
+  }
+  // Checkbox answers are comma-joined; forms saved before commas were
+  // stripped from option values can't be split reliably, so skip those.
+  if (allowed && type === "CHECKBOX" && !allowed.some((v) => v.includes(","))) {
+    if (!value.split(",").every((v) => allowed.includes(v))) return "Choose from the listed options";
+  }
+
+  if (type === "RATING") {
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < 1 || n > (config.maxRating ?? 5)) return "Choose a rating from the scale";
+  }
+
+  if (type === "SIGNATURE" && !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(value)) {
+    return "Signature is not a valid image";
+  }
+  if (type !== "SIGNATURE" && value.length > 10000) return "Answer is too long";
+
   if (type === "EMAIL" && !EMAIL_PATTERN.test(value)) {
     return "Must be a valid email address";
   }
@@ -297,6 +333,8 @@ export interface FormSummaryDto {
   // Edit/Delete for forms granted via a view-only role.
   canEdit: boolean;
   canDelete: boolean;
+  // Owner or super admin only: approval settings and moving departments.
+  canManage: boolean;
   // Opt-in, single-level approval (Phase 3) — only settable when the form
   // has a department, since the approver role is resolved against it.
   requiresApproval: boolean;
@@ -343,6 +381,13 @@ export interface ResponseDto {
   decidedByName: string | null;
   decidedAt: string | null;
   decisionComment: string | null;
+}
+
+export interface ResponsePageDto {
+  responses: ResponseDto[];
+  total: number;
+  page: number;
+  pageSize: number;
 }
 
 export interface PendingApprovalDto {

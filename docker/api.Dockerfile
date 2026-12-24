@@ -1,6 +1,8 @@
 # Built from the monorepo root: `docker build -f docker/api.Dockerfile .`
-FROM node:20-alpine AS base
+FROM node:22-alpine AS base
 WORKDIR /app
+# Prisma needs OpenSSL, which the slim Alpine image does not ship.
+RUN apk add --no-cache openssl
 
 FROM base AS deps
 COPY package.json package-lock.json* ./
@@ -12,6 +14,10 @@ FROM deps AS build
 COPY . .
 RUN npm run prisma:generate
 RUN npm run build:api
+# The workspace package is TypeScript source in development; the compiled API
+# needs JavaScript, so build it and point the package at the output.
+RUN npx tsc -p packages/shared/tsconfig.build.json \
+  && npm pkg set main=dist/index.js --workspace packages/shared
 
 FROM base AS runner
 ENV NODE_ENV=production

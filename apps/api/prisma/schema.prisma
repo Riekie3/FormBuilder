@@ -173,6 +173,9 @@ model Field {
   required  Boolean   @default(false)
   order     Int
   config    Json      @default("{}")
+  // Removing a field in the builder only hides it, so collected answers
+  // survive and Undo can bring the same field back.
+  deletedAt DateTime?
   answers   Answer[]
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -194,7 +197,7 @@ model Response {
   decidedAt        DateTime?
   decisionComment  String?
 
-  @@index([formId])
+  @@index([formId, submittedAt])
   @@index([status])
 }
 

@@ -8,7 +8,6 @@ interface AuthContextValue {
   user: AuthUserDto | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
-  register: (name: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   authFetch: (path: string, init?: RequestInit) => Promise<Response>;
 }
@@ -83,19 +82,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(body.user);
   }, []);
 
-  const register = useCallback(async (name: string, email: string, password: string) => {
-    const res = await fetch(`${API_URL}/api/auth/register`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify({ name, email, password }),
-    });
-    if (!res.ok) throw new Error(await parseError(res));
-    const body = await res.json();
-    accessTokenRef.current = body.accessToken;
-    setUser(body.user);
-  }, []);
-
   const logout = useCallback(async () => {
     await fetch(`${API_URL}/api/auth/logout`, { method: "POST", credentials: "include" });
     accessTokenRef.current = null;
@@ -103,7 +89,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, authFetch }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, authFetch }}>
       {children}
     </AuthContext.Provider>
   );

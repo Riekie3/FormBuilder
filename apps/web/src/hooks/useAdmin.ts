@@ -68,6 +68,15 @@ export function useAdmin() {
     [authFetch, reload],
   );
 
+  const createUser = useCallback(
+    async (data: { name: string; email: string; password: string }) => {
+      const res = await authFetch("/api/admin/users", { method: "POST", body: JSON.stringify(data) });
+      if (!res.ok) throw new Error(await parseErrorBody(res, "Couldn't add user"));
+      await reload();
+    },
+    [authFetch, reload],
+  );
+
   const createRole = useCallback(
     async (data: { name: string; canView: boolean; canCreate: boolean; canEdit: boolean; canDelete: boolean }) => {
       const res = await authFetch("/api/admin/roles", { method: "POST", body: JSON.stringify(data) });
@@ -108,6 +117,7 @@ export function useAdmin() {
     departments,
     roles,
     users,
+    createUser,
     memberships,
     loading,
     error,

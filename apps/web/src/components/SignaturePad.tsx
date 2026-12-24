@@ -12,13 +12,20 @@ interface Props {
 function getPoint(canvas: HTMLCanvasElement, e: MouseEvent | TouchEvent): { x: number; y: number } {
   const rect = canvas.getBoundingClientRect();
   const point = "touches" in e ? e.touches[0] : e;
-  return { x: point.clientX - rect.left, y: point.clientY - rect.top };
+  // The canvas is stretched by CSS, so convert screen pixels to canvas pixels.
+  return {
+    x: (point.clientX - rect.left) * (canvas.width / rect.width),
+    y: (point.clientY - rect.top) * (canvas.height / rect.height),
+  };
 }
 
 export function SignaturePad({ value, onChange, disabled }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const drawingRef = useRef(false);
   const [hasDrawing, setHasDrawing] = useState(!!value);
+  // The listeners are attached once; always call the latest handler.
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
   // Restore a previously saved signature (e.g. reopening the builder preview).
   useEffect(() => {
@@ -58,7 +65,7 @@ export function SignaturePad({ value, onChange, disabled }: Props) {
       if (!drawingRef.current || !canvas) return;
       drawingRef.current = false;
       setHasDrawing(true);
-      onChange(canvas.toDataURL("image/png"));
+      onChangeRef.current(canvas.toDataURL("image/png"));
     }
 
     canvas.addEventListener("mousedown", start);
@@ -90,7 +97,8 @@ export function SignaturePad({ value, onChange, disabled }: Props) {
 
   return (
     <div>
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
+      {/* Stays white in dark mode: the saved image is dark ink, shown on light pages. */}
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700">
         <canvas
           ref={canvasRef}
           width={400}

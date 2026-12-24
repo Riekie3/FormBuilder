@@ -1,6 +1,6 @@
 "use client";
 
-import { useDrop } from "react-dnd";
+import { useDragLayer, useDrop } from "react-dnd";
 import { LayoutTemplate } from "lucide-react";
 import type { FieldDto, FieldType } from "@sfb/shared";
 import type { SelectModifiers } from "@/hooks/useFormBuilder";
@@ -16,7 +16,7 @@ interface Props {
   onDelete: (id: string) => void;
   onMove: (dragIndex: number, hoverIndex: number) => void;
   onMoveField: (id: string, direction: "up" | "down") => void;
-  onDropNewField: (type: FieldType) => void;
+  onDropNewField: (type: FieldType, index?: number) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
 }
@@ -37,11 +37,15 @@ export function Canvas({
   const [{ isOver }, drop] = useDrop(
     () => ({
       accept: DND_TYPES.PALETTE_FIELD,
-      drop: (item: { fieldType: FieldType }) => onDropNewField(item.fieldType),
+      drop: (item: { fieldType: FieldType }, monitor) => {
+        // A field card already inserted it at a specific spot.
+        if (!monitor.didDrop()) onDropNewField(item.fieldType);
+      },
       collect: (monitor) => ({ isOver: monitor.isOver() }),
     }),
     [onDropNewField],
   );
+  const dragging = useDragLayer((monitor) => monitor.isDragging());
 
   return (
     <div
@@ -59,7 +63,15 @@ export function Canvas({
           <p className="text-sm">Drag a field type here, or click one in the palette.</p>
         </div>
       ) : (
-        <div className="grid grid-cols-6 gap-3">
+        <div className="relative grid grid-cols-6 gap-3">
+          {dragging && (
+            // Where half- and third-width fields line up.
+            <div data-testid="column-guides" aria-hidden className="pointer-events-none absolute inset-0 z-20 hidden sm:block">
+              {["33.333%", "50%", "66.667%"].map((left) => (
+                <div key={left} className="absolute inset-y-0 border-l border-dashed border-brand-400/70" style={{ left }} />
+              ))}
+            </div>
+          )}
           {fields.map((field, index) => (
             <FieldItem
               key={field.id}
@@ -76,6 +88,7 @@ export function Canvas({
               isLast={index === fields.length - 1}
               onDragStart={onDragStart}
               onDragEnd={onDragEnd}
+              onInsert={onDropNewField}
             />
           ))}
         </div>

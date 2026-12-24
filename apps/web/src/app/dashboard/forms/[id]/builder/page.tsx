@@ -271,7 +271,7 @@ function BuilderContent() {
                 Shows each question on its own page instead of grouping by Page Break fields.
               </p>
             </div>
-            <ApprovalSettings form={form} onUpdate={updateFormMetaImmediate} />
+            {form.canManage && <ApprovalSettings form={form} onUpdate={updateFormMetaImmediate} />}
             <FieldSettingsPanel
               field={selectedField}
               allFields={fields}

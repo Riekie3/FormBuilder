@@ -79,6 +79,61 @@ function DepartmentsSection({
   );
 }
 
+function UsersSection({
+  users,
+  onCreate,
+}: {
+  users: { id: string; name: string; email: string; isSuperAdmin: boolean }[];
+  onCreate: (data: { name: string; email: string; password: string }) => Promise<void>;
+}) {
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    setSubmitting(true);
+    setError(null);
+    try {
+      await onCreate({ name, email, password });
+      setName("");
+      setEmail("");
+      setPassword("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't add user");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <div className="card p-5">
+      <h2 className="font-semibold text-slate-900 dark:text-white">Users</h2>
+      <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+        Add an account and give the person their password (at least 8 characters).
+      </p>
+      <form onSubmit={handleCreate} className="mt-4 flex flex-wrap items-center gap-2">
+        <input value={name} onChange={(e) => setName(e.target.value)} required placeholder="Name" className="input-field flex-1" />
+        <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required placeholder="Email" autoComplete="off" className="input-field flex-1" />
+        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} placeholder="Password" autoComplete="new-password" className="input-field flex-1" />
+        <button type="submit" disabled={submitting} className="btn-primary shrink-0">
+          <Plus size={16} /> Add user
+        </button>
+      </form>
+      {error && <p className="mt-2 text-sm text-red-600 dark:text-red-400">{error}</p>}
+      <ul className="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
+        {users.map((u) => (
+          <li key={u.id} className="py-2 text-sm text-slate-700 dark:text-slate-300">
+            {u.name} <span className="text-slate-400">({u.email}){u.isSuperAdmin ? " · admin" : ""}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function RolesSection({
   roles,
   onCreate,
@@ -275,6 +330,7 @@ function AdminContent() {
     departments,
     roles,
     users,
+    createUser,
     memberships,
     loading,
     error,
@@ -324,6 +380,7 @@ function AdminContent() {
         <p className="text-sm text-slate-500 dark:text-slate-400">Loading...</p>
       ) : (
         <div className="space-y-6">
+          <UsersSection users={users} onCreate={createUser} />
           <DepartmentsSection
             departments={departments}
             onCreate={createDepartment}

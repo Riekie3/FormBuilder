@@ -17,14 +17,25 @@ function escapeHtml(text: string): string {
 export function renderSafeMarkdown(source: string): string {
   let html = escapeHtml(source);
 
+  const format = (text: string) =>
+    text
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      // Underscores inside a word (snake_case) are not emphasis.
+      .replace(/(^|[^\w])_([^_]+)_(?!\w)/g, "$1<em>$2</em>");
+
+  // Finished links are set aside so formatting can't rewrite their URLs.
+  const links: string[] = [];
+  html = html.replace(/\u0000/g, "");
+
   // [text](https://example.com) — http(s) only, never javascript:/data:.
   html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_match, text: string, url: string) => {
-    return `<a href="${url}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+    links.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${format(text)}</a>`);
+    return `\u0000${links.length - 1}\u0000`;
   });
 
-  html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  html = html.replace(/_([^_]+)_/g, "<em>$1</em>");
-  html = html.replace(/\n/g, "<br>");
+  html = format(html)
+    .replace(/\u0000(\d+)\u0000/g, (_match, i: string) => links[Number(i)])
+    .replace(/\n/g, "<br>");
 
   return html;
 }

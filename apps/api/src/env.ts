@@ -9,6 +9,14 @@ const envSchema = z.object({
   ACCESS_TOKEN_TTL: z.string().default("15m"),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().default(30),
   WEB_ORIGIN: z.string().default("http://localhost:3000"),
+  // Creates the first administrator on a fresh install (no users yet).
+  ADMIN_EMAIL: z.string().optional(),
+  ADMIN_PASSWORD: z.string().optional(),
+  // Which proxies to believe about the client IP: an address list, or a number
+  // of hops. Anything listed here can claim to be any visitor.
+  TRUST_PROXY: z.string().default("loopback"),
+  // Set "false" only when serving a production build over plain HTTP.
+  COOKIE_SECURE: z.enum(["true", "false"]).optional(),
 });
 
 export const env = envSchema.parse(process.env);

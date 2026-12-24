@@ -45,6 +45,24 @@ export function FieldSettingsPanel({
   onLookupDatasetsChange,
   onLookupDatasetsChangeImmediate,
 }: Props) {
+  // Hooks have to run on every render, so they sit above the early returns.
+  // Editing a dataset's name and its values are two independent debounced
+  // saves — each one has to build the *whole* lookupDatasets array to send.
+  // Deriving that from the `lookupDatasets` prop directly is a real bug: the
+  // prop only catches up ~700ms after a save round-trips, so a name edit
+  // immediately followed by a values edit (both well within one debounce
+  // window) would each build their array from the same stale, pre-edit
+  // prop — and whichever save actually fires last would silently overwrite
+  // the other's change. This ref is the always-current "what we've actually
+  // asked to save" baseline, synced from props only when the selected field
+  // changes (not on every prop update, or an in-flight edit's own eventual
+  // server-confirmed echo would clobber a *newer* local edit the same way).
+  const lookupDatasetsRef = useRef<LookupDataset[]>(lookupDatasets);
+  useEffect(() => {
+    lookupDatasetsRef.current = lookupDatasets;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [field?.id]);
+
   if (selectedCount > 1) {
     return (
       <div className="card space-y-3 p-4">
@@ -234,23 +252,6 @@ export function FieldSettingsPanel({
 
   const selectedDataset =
     field.type === "LOOKUP" ? lookupDatasets.find((d) => d.id === field.config.lookupDatasetId) : undefined;
-
-  // Editing a dataset's name and its values are two independent debounced
-  // saves — each one has to build the *whole* lookupDatasets array to send.
-  // Deriving that from the `lookupDatasets` prop directly is a real bug: the
-  // prop only catches up ~700ms after a save round-trips, so a name edit
-  // immediately followed by a values edit (both well within one debounce
-  // window) would each build their array from the same stale, pre-edit
-  // prop — and whichever save actually fires last would silently overwrite
-  // the other's change. This ref is the always-current "what we've actually
-  // asked to save" baseline, synced from props only when the selected field
-  // changes (not on every prop update, or an in-flight edit's own eventual
-  // server-confirmed echo would clobber a *newer* local edit the same way).
-  const lookupDatasetsRef = useRef<LookupDataset[]>(lookupDatasets);
-  useEffect(() => {
-    lookupDatasetsRef.current = lookupDatasets;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [field?.id]);
 
   async function createLookupDataset() {
     if (!field || !onLookupDatasetsChangeImmediate) return;
@@ -619,7 +620,7 @@ export function FieldSettingsPanel({
                 <input
                   className="input-field flex-1"
                   value={opt.label}
-                  onChange={(e) => updateOption(opt.id, { label: e.target.value, value: e.target.value.toLowerCase().replace(/\s+/g, "-") })}
+                  onChange={(e) => updateOption(opt.id, { label: e.target.value, value: e.target.value.toLowerCase().replace(/[\s,]+/g, "-") })}
                 />
                 <button
                   type="button"

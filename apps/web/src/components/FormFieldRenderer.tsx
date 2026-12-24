@@ -1,11 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import DOMPurify from "dompurify";
 import { Plus, Trash2 } from "lucide-react";
 import type { FieldDto, LookupDataset } from "@sfb/shared";
 import { pipeAnswers } from "@/lib/answerPiping";
 import { renderSafeMarkdown } from "@/lib/safeMarkdown";
+import { SanitizedHtml } from "@/components/SanitizedHtml";
 import { SignaturePad } from "@/components/SignaturePad";
 
 interface Props {
@@ -117,14 +117,12 @@ export function FormFieldRenderer({ field, value, onChange, error, disabled, all
 
     case "HTML_BLOCK":
       return (
-        <div
+        // Piped first, then sanitized — field.config.htmlContent is untrusted
+        // (authored by whoever built the form) until DOMPurify has run,
+        // regardless of what got substituted into it.
+        <SanitizedHtml
           className="text-sm text-slate-700 dark:text-slate-300"
-          // Piped first, then sanitized — field.config.htmlContent is
-          // untrusted (authored by whoever built the form) until DOMPurify
-          // has run, regardless of what got substituted into it.
-          dangerouslySetInnerHTML={{
-            __html: DOMPurify.sanitize(pipeAnswers(field.config.htmlContent ?? "", allValues)),
-          }}
+          html={pipeAnswers(field.config.htmlContent ?? "", allValues)}
         />
       );
 

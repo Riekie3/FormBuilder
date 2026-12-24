@@ -4,7 +4,8 @@ import bcrypt from "bcryptjs";
 const prisma = new PrismaClient();
 
 async function main() {
-  const passwordHash = await bcrypt.hash("Demo1234!", 12);
+  // Override for any instance other people can reach: the default is public.
+  const passwordHash = await bcrypt.hash(process.env.SEED_PASSWORD ?? "Demo1234!", 12);
 
   const user = await prisma.user.upsert({
     where: { email: "demo@smartformbuilder.dev" },

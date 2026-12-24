@@ -4,9 +4,8 @@ import { AuthProvider } from "@/context/AuthContext";
 import { ThemeProvider } from "@/context/ThemeContext";
 
 export const metadata: Metadata = {
-  title: "Smart Form Builder — Build forms people actually finish",
-  description:
-    "Create drag-and-drop online forms, surveys, and applications. Publish in seconds, collect responses, and export your data.",
+  title: "Smart Form Builder",
+  description: "Internal tool for building forms.",
 };
 
 const THEME_INIT_SCRIPT = `

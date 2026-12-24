@@ -4,7 +4,14 @@ import { prisma } from "../lib/prisma";
 import { asyncHandler, HttpError } from "../middleware/errorHandler";
 import { publicSubmissionRateLimit } from "../middleware/rateLimit";
 import { sha256Hex } from "../lib/hash";
-import { computeVisibleFieldIds, getFieldValidationError, isComputedField, isFieldAnswerComplete, isLayoutField } from "@sfb/shared";
+import {
+  computeVisibleFieldIds,
+  evaluateFormula,
+  getFieldValidationError,
+  isComputedField,
+  isFieldAnswerComplete,
+  isLayoutField,
+} from "@sfb/shared";
 import type { FieldDto, LookupDataset, PublicFormDto } from "@sfb/shared";
 import type { Field as PrismaField } from "@prisma/client";
 
@@ -21,8 +28,12 @@ function toFieldDto(field: PrismaField): FieldDto {
   };
 }
 
+// Signatures are PNG data URLs, far longer than typed answers; the per-type
+// limit for everything else is enforced by getFieldValidationError.
+const answersSchema = z.array(z.object({ fieldId: z.string(), value: z.string().max(200_000) })).max(200);
+
 const submitSchema = z.object({
-  answers: z.array(z.object({ fieldId: z.string(), value: z.string().max(10000) })).max(200),
+  answers: answersSchema,
   // Present when this submission finishes a previously-saved draft — lets
   // the server clean up the now-redundant DraftResponse in the same request.
   resumeToken: z.string().optional(),
@@ -33,7 +44,7 @@ const draftSaveSchema = z.object({
   // returned); present on every save after that to update in place instead
   // of accumulating a new row per autosave/click.
   token: z.string().optional(),
-  answers: z.array(z.object({ fieldId: z.string(), value: z.string().max(10000) })).max(200),
+  answers: answersSchema,
 });
 
 publicRouter.get(
@@ -44,7 +55,7 @@ publicRouter.get(
       throw new HttpError(404, "This form isn't available");
     }
 
-    const fields = await prisma.field.findMany({ where: { formId: form.id }, orderBy: { order: "asc" } });
+    const fields = await prisma.field.findMany({ where: { formId: form.id, deletedAt: null }, orderBy: { order: "asc" } });
     const dto: PublicFormDto = {
       id: form.id,
       title: form.title,
@@ -68,10 +79,20 @@ publicRouter.post(
     }
 
     const body = submitSchema.parse(req.body);
-    const fields = await prisma.field.findMany({ where: { formId: form.id } });
-    const fieldById = new Map(fields.map((f) => [f.id, f]));
+    const fields = await prisma.field.findMany({ where: { formId: form.id, deletedAt: null }, orderBy: { order: "asc" } });
     const valueByFieldId = new Map(body.answers.map((a) => [a.fieldId, a.value]));
     const answersByFieldId = Object.fromEntries(valueByFieldId);
+    // Never trust the browser for values the form itself determines.
+    for (const field of fields) {
+      const config = toFieldDto(field).config;
+      if (field.type === "HIDDEN" && !config.prefillKey) {
+        answersByFieldId[field.id] = config.defaultValue ?? "";
+      }
+      if (field.type === "CALCULATION") {
+        const result = evaluateFormula(config.formula ?? "", answersByFieldId, config.precision ?? 2);
+        answersByFieldId[field.id] = result === null ? "" : String(result);
+      }
+    }
     // A condition that hid this field — or hid the Section containing it —
     // from the visitor also excuses it from required-ness — the server must
     // agree with what the client actually showed, evaluated against the
@@ -81,7 +102,7 @@ publicRouter.post(
     for (const field of fields) {
       if (isLayoutField(field.type) || isComputedField(field.type)) continue;
       if (!visibleFieldIds.has(field.id)) continue;
-      const value = valueByFieldId.get(field.id);
+      const value = answersByFieldId[field.id];
       if (field.required && !isFieldAnswerComplete(toFieldDto(field), value)) {
         throw new HttpError(400, `"${field.label}" is required`);
       }
@@ -94,7 +115,11 @@ publicRouter.post(
       }
     }
 
-    const validAnswers = body.answers.filter((a) => fieldById.has(a.fieldId) && a.value.trim() !== "");
+    // Only store answers to questions the visitor could actually see.
+    const validAnswers = fields
+      .filter((f) => visibleFieldIds.has(f.id) && !isLayoutField(f.type))
+      .map((f) => ({ fieldId: f.id, value: answersByFieldId[f.id] ?? "" }))
+      .filter((a) => a.value.trim() !== "");
     const ipHash = req.ip ? sha256Hex(req.ip) : undefined;
 
     await prisma.response.create({

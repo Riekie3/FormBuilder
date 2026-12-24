@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
@@ -12,9 +13,9 @@ import {
   resolveFormPermissions,
   viewableDepartmentIds,
 } from "../lib/permissions";
-import { FIELD_TYPES } from "@sfb/shared";
+import { FIELD_TYPES, isLayoutField, remapFieldRefs } from "@sfb/shared";
 import type { FieldDto, FormDetailDto, FormSummaryDto, LookupDataset, ResponseDto } from "@sfb/shared";
-import type { Field as PrismaField, Form as PrismaForm } from "@prisma/client";
+import type { Field as PrismaField, Form as PrismaForm, Prisma } from "@prisma/client";
 
 export const formsRouter = Router();
 formsRouter.use(requireAuth);
@@ -51,6 +52,25 @@ async function loadAccessibleForm(
   return form;
 }
 
+/** The fields currently on a form (removed ones are kept only for their answers). */
+function liveFields(formId: string) {
+  return prisma.field.findMany({ where: { formId, deletedAt: null }, orderBy: { order: "asc" } });
+}
+
+/**
+ * Builds rows for brand-new fields: assigns fresh ids and rewrites every
+ * reference between them (conditions, formulas, piping) to match.
+ */
+function cloneFields(fields: { ref?: string; type: PrismaField["type"]; label: string; required: boolean; order: number; config: object }[]) {
+  const ids = fields.map(() => randomUUID());
+  const idMap = new Map<string, string>();
+  fields.forEach((f, i) => f.ref && idMap.set(f.ref, ids[i]));
+  return fields.map((f, i) => {
+    const { label, config } = remapFieldRefs({ label: f.label, config: f.config as FieldDto["config"] }, idMap);
+    return { id: ids[i], type: f.type, label, required: f.required, order: f.order, config: config as Prisma.InputJsonValue };
+  });
+}
+
 function toFieldDto(field: PrismaField): FieldDto {
   return {
     id: field.id,
@@ -67,11 +87,16 @@ async function toSummaryDto(
   responseCount: number,
   perms: { canEdit: boolean; canDelete: boolean },
   userId: string,
+  // The list endpoint computes these in bulk instead of once per form.
+  known?: { canApprove: boolean; pendingCount: number; canManage: boolean },
 ): Promise<FormSummaryDto> {
-  const canApprove = form.requiresApproval ? await canDecideOnForm(userId, form) : false;
-  const pendingCount = form.requiresApproval
-    ? await prisma.response.count({ where: { formId: form.id, status: "PENDING" } })
-    : 0;
+  const canApprove = known ? known.canApprove : form.requiresApproval ? await canDecideOnForm(userId, form) : false;
+  const pendingCount = known
+    ? known.pendingCount
+    : form.requiresApproval
+      ? await prisma.response.count({ where: { formId: form.id, status: "PENDING" } })
+      : 0;
+  const canManage = known ? known.canManage : form.ownerId === userId || (await isSuperAdmin(userId));
 
   return {
     id: form.id,
@@ -84,6 +109,7 @@ async function toSummaryDto(
     departmentName: form.department?.name ?? null,
     canEdit: perms.canEdit,
     canDelete: perms.canDelete,
+    canManage,
     requiresApproval: form.requiresApproval,
     approverRoleId: form.approverRoleId,
     approverRoleName: form.approverRole?.name ?? null,
@@ -187,7 +213,8 @@ const importFormSchema = z.object({
   productCode: z.string().trim().max(120).nullable().optional(),
   oneQuestionPerPage: z.boolean().optional(),
   lookupDatasets: z.array(lookupDatasetSchema).max(20).optional(),
-  fields: z.array(fieldInputSchema).max(200),
+  // `ref` is the field's id at export time, used only to re-link references.
+  fields: z.array(fieldInputSchema.extend({ ref: z.string().optional() })).max(200),
 });
 
 const decisionSchema = z.object({
@@ -250,7 +277,7 @@ formsRouter.get(
             orderBy: { submittedAt: "asc" },
             include: { answers: true },
           }),
-          prisma.field.findMany({ where: { formId: form.id }, orderBy: { order: "asc" } }),
+          liveFields(form.id),
         ]);
         return responses.map((r) => ({
           responseId: r.id,
@@ -282,10 +309,29 @@ formsRouter.get(
       include: { _count: { select: { responses: true } }, ...FORM_INCLUDE },
     });
 
+    const [memberships, pending] = await Promise.all([
+      admin ? [] : prisma.membership.findMany({ where: { userId }, include: { role: true } }),
+      prisma.response.groupBy({
+        by: ["formId"],
+        where: { status: "PENDING", formId: { in: forms.map((f) => f.id) } },
+        _count: true,
+      }),
+    ]);
+    const pendingByForm = new Map(pending.map((p) => [p.formId, p._count]));
+
     const dtos: FormSummaryDto[] = await Promise.all(
-      forms.map(async (f) => {
-        const perms = await resolveFormPermissions(userId, f);
-        return toSummaryDto(f, f._count.responses, perms, userId);
+      forms.map((f) => {
+        const owns = admin || f.ownerId === userId;
+        const mine = memberships.filter((m) => m.departmentId === f.departmentId);
+        const perms = {
+          canEdit: owns || mine.some((m) => m.role.canEdit),
+          canDelete: owns || mine.some((m) => m.role.canDelete),
+        };
+        return toSummaryDto(f, f._count.responses, perms, userId, {
+          canManage: owns,
+          canApprove: f.requiresApproval && (owns || mine.some((m) => m.roleId === f.approverRoleId)),
+          pendingCount: f.requiresApproval ? (pendingByForm.get(f.id) ?? 0) : 0,
+        });
       }),
     );
     res.json({ forms: dtos });
@@ -340,15 +386,7 @@ formsRouter.post(
         productCode: body.productCode ?? null,
         oneQuestionPerPage: body.oneQuestionPerPage ?? false,
         lookupDatasets: body.lookupDatasets ?? [],
-        fields: {
-          create: body.fields.map((f) => ({
-            type: f.type,
-            label: f.label,
-            required: f.required,
-            order: f.order,
-            config: f.config,
-          })),
-        },
+        fields: { create: cloneFields(body.fields) },
       },
       include: FORM_INCLUDE,
     });
@@ -365,7 +403,7 @@ formsRouter.get(
     const form = await loadAccessibleForm(req.params.id, req.userId!, "view");
     const perms = await resolveFormPermissions(req.userId!, form);
     const [fields, responseCount] = await Promise.all([
-      prisma.field.findMany({ where: { formId: form.id }, orderBy: { order: "asc" } }),
+      liveFields(form.id),
       prisma.response.count({ where: { formId: form.id } }),
     ]);
 
@@ -390,6 +428,16 @@ formsRouter.patch(
     if (body.departmentId !== undefined && body.departmentId !== form.departmentId) {
       const allowed = await canCreateInDepartment(req.userId!, body.departmentId);
       if (!allowed) throw new HttpError(403, "You don't have permission to move this form into that department");
+    }
+
+    // Editors can change a form's content, but not who controls it: only the
+    // owner or a super admin may move it or change its approval rules.
+    const changesControl =
+      (body.departmentId !== undefined && body.departmentId !== form.departmentId) ||
+      (body.requiresApproval !== undefined && body.requiresApproval !== form.requiresApproval) ||
+      (body.approverRoleId !== undefined && body.approverRoleId !== form.approverRoleId);
+    if (changesControl && form.ownerId !== req.userId && !(await isSuperAdmin(req.userId!))) {
+      throw new HttpError(403, "Only the form's owner can change its department or approval settings");
     }
 
     const nextDepartmentId = body.departmentId !== undefined ? body.departmentId : form.departmentId;
@@ -451,7 +499,7 @@ formsRouter.post(
   "/:id/duplicate",
   asyncHandler(async (req, res) => {
     const source = await loadAccessibleForm(req.params.id, req.userId!, "view");
-    const sourceFields = await prisma.field.findMany({ where: { formId: source.id }, orderBy: { order: "asc" } });
+    const sourceFields = await liveFields(source.id);
 
     // Department (and the approval config resolved against it) only carries
     // over if the caller can still create forms there themselves — otherwise
@@ -482,15 +530,7 @@ formsRouter.post(
         // duplicated Lookup field keeps working against its dataset without
         // needing to be reattached.
         lookupDatasets: source.lookupDatasets as object,
-        fields: {
-          create: sourceFields.map((f) => ({
-            type: f.type,
-            label: f.label,
-            required: f.required,
-            order: f.order,
-            config: f.config as object,
-          })),
-        },
+        fields: { create: cloneFields(sourceFields.map((f) => ({ ...f, ref: f.id, config: f.config as object }))) },
       },
       include: FORM_INCLUDE,
     });
@@ -511,7 +551,7 @@ formsRouter.get(
   "/:id/export",
   asyncHandler(async (req, res) => {
     const form = await loadAccessibleForm(req.params.id, req.userId!, "view");
-    const fields = await prisma.field.findMany({ where: { formId: form.id }, orderBy: { order: "asc" } });
+    const fields = await liveFields(form.id);
 
     const exportDto = {
       kind: EXPORT_KIND,
@@ -522,6 +562,7 @@ formsRouter.get(
       oneQuestionPerPage: form.oneQuestionPerPage,
       lookupDatasets: form.lookupDatasets,
       fields: fields.map((f) => ({
+        ref: f.id,
         type: f.type,
         label: f.label,
         required: f.required,
@@ -547,9 +588,10 @@ formsRouter.delete(
 );
 
 // PUT /api/forms/:id/fields — bulk save from the builder (autosave).
-// Existing field ids are updated in place so Answers keep a stable foreign key;
-// ids missing from the payload are deleted (cascading their Answers); ids not
-// yet known to the server are created and returned with their new id.
+// Known ids are updated in place so Answers keep a stable foreign key; ids
+// missing from the payload are soft-deleted (answers kept, and Undo restores
+// the same row); unknown ids are temporary client ids, which get a real id
+// here with every reference to them rewritten. `idMap` tells the client.
 formsRouter.put(
   "/:id/fields",
   asyncHandler(async (req, res) => {
@@ -558,53 +600,61 @@ formsRouter.put(
 
     const existing = await prisma.field.findMany({ where: { formId: form.id }, select: { id: true } });
     const existingIds = new Set(existing.map((f) => f.id));
-    const incomingIds = new Set(body.fields.filter((f) => f.id).map((f) => f.id!));
-    const idsToDelete = [...existingIds].filter((id) => !incomingIds.has(id));
+    const incomingIds = new Set(body.fields.map((f) => f.id));
+    const removed = [...existingIds].filter((id) => !incomingIds.has(id));
+
+    const idMap = new Map<string, string>();
+    for (const f of body.fields) {
+      if (f.id && !existingIds.has(f.id)) idMap.set(f.id, randomUUID());
+    }
 
     await prisma.$transaction([
-      ...(idsToDelete.length ? [prisma.field.deleteMany({ where: { id: { in: idsToDelete } } })] : []),
-      ...body.fields.map((f) =>
-        f.id && existingIds.has(f.id)
-          ? prisma.field.update({
-              where: { id: f.id },
-              data: { type: f.type, label: f.label, required: f.required, order: f.order, config: f.config },
-            })
-          : prisma.field.create({
-              data: {
-                formId: form.id,
-                type: f.type,
-                label: f.label,
-                required: f.required,
-                order: f.order,
-                config: f.config,
-              },
-            }),
-      ),
+      prisma.field.updateMany({ where: { id: { in: removed }, deletedAt: null }, data: { deletedAt: new Date() } }),
+      ...body.fields.map((input) => {
+        const f = remapFieldRefs(input, idMap);
+        const data = {
+          type: f.type,
+          label: f.label,
+          required: f.required,
+          order: f.order,
+          config: f.config,
+          deletedAt: null,
+        };
+        return f.id && existingIds.has(f.id)
+          ? prisma.field.update({ where: { id: f.id }, data })
+          : prisma.field.create({ data: { ...data, id: f.id ? idMap.get(f.id) : undefined, formId: form.id } });
+      }),
     ]);
 
-    const fields = await prisma.field.findMany({ where: { formId: form.id }, orderBy: { order: "asc" } });
-    res.json({ fields: fields.map(toFieldDto) });
+    const fields = await liveFields(form.id);
+    res.json({ fields: fields.map(toFieldDto), idMap: Object.fromEntries(idMap) });
   }),
 );
 
-// GET /api/forms/:id/responses?search=
+const PAGE_SIZE = 50;
+
+// GET /api/forms/:id/responses?search=&page=
 formsRouter.get(
   "/:id/responses",
   asyncHandler(async (req, res) => {
     const form = await loadAccessibleForm(req.params.id, req.userId!, "view");
     const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
+    const page = Math.max(1, Number.parseInt(String(req.query.page ?? "1"), 10) || 1);
+    const where: Prisma.ResponseWhereInput = {
+      formId: form.id,
+      ...(search ? { answers: { some: { value: { contains: search, mode: "insensitive" } } } } : {}),
+    };
 
-    const responses = await prisma.response.findMany({
-      where: {
-        formId: form.id,
-        ...(search
-          ? { answers: { some: { value: { contains: search, mode: "insensitive" } } } }
-          : {}),
-      },
-      orderBy: { submittedAt: "desc" },
-      include: { answers: true, decidedBy: { select: { name: true } } },
-      take: 500,
-    });
+    const [total, responses] = await Promise.all([
+      prisma.response.count({ where }),
+      prisma.response.findMany({
+        where,
+        orderBy: { submittedAt: "desc" },
+        include: { answers: true, decidedBy: { select: { name: true } } },
+        skip: (page - 1) * PAGE_SIZE,
+        take: PAGE_SIZE,
+      }),
+    ]);
 
     const dtos: ResponseDto[] = responses.map((r) => ({
       id: r.id,
@@ -615,7 +665,7 @@ formsRouter.get(
       decidedAt: r.decidedAt?.toISOString() ?? null,
       decisionComment: r.decisionComment,
     }));
-    res.json({ responses: dtos });
+    res.json({ responses: dtos, total, page, pageSize: PAGE_SIZE });
   }),
 );
 
@@ -624,7 +674,7 @@ formsRouter.get(
   "/:id/responses/export",
   asyncHandler(async (req, res) => {
     const form = await loadAccessibleForm(req.params.id, req.userId!, "view");
-    const fields = await prisma.field.findMany({ where: { formId: form.id }, orderBy: { order: "asc" } });
+    const fields = (await liveFields(form.id)).filter((f) => !isLayoutField(f.type));
     const responses = await prisma.response.findMany({
       where: { formId: form.id },
       orderBy: { submittedAt: "asc" },
@@ -648,11 +698,12 @@ formsRouter.get(
   }),
 );
 
-// DELETE /api/forms/:id/responses/:responseId — tied to the form's edit permission
+// DELETE /api/forms/:id/responses/:responseId — destroys collected data, so it
+// needs the delete permission, not just edit.
 formsRouter.delete(
   "/:id/responses/:responseId",
   asyncHandler(async (req, res) => {
-    const form = await loadAccessibleForm(req.params.id, req.userId!, "edit");
+    const form = await loadAccessibleForm(req.params.id, req.userId!, "delete");
     const response = await prisma.response.findUnique({ where: { id: req.params.responseId } });
     if (!response || response.formId !== form.id) {
       throw new HttpError(404, "Response not found");
@@ -682,14 +733,19 @@ formsRouter.patch(
     if (response.status !== "PENDING") throw new HttpError(409, "This response has already been decided");
 
     const body = decisionSchema.parse(req.body);
-    const updated = await prisma.response.update({
-      where: { id: response.id },
+    // Conditional on still being PENDING, so two approvers can't both decide.
+    const { count } = await prisma.response.updateMany({
+      where: { id: response.id, status: "PENDING" },
       data: {
         status: body.decision,
         decidedByUserId: req.userId!,
         decidedAt: new Date(),
         decisionComment: body.comment ?? null,
       },
+    });
+    if (count === 0) throw new HttpError(409, "This response has already been decided");
+    const updated = await prisma.response.findUniqueOrThrow({
+      where: { id: response.id },
       include: { answers: true, decidedBy: { select: { name: true } } },
     });
 

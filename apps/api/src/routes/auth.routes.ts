@@ -8,18 +8,13 @@ import { asyncHandler, HttpError } from "../middleware/errorHandler";
 import { requireAuth } from "../middleware/auth";
 import { authRateLimit } from "../middleware/rateLimit";
 import { env } from "../env";
+import { findUserByEmail } from "../lib/users";
 import type { AuthUserDto } from "@sfb/shared";
 
 export const authRouter = Router();
 
 const REFRESH_COOKIE_NAME = "sfb_refresh";
 const REFRESH_COOKIE_PATH = "/api/auth";
-
-const registerSchema = z.object({
-  name: z.string().trim().min(1).max(120),
-  email: z.string().trim().email().max(255),
-  password: z.string().min(8).max(200),
-});
 
 const loginSchema = z.object({
   email: z.string().trim().email(),
@@ -29,7 +24,7 @@ const loginSchema = z.object({
 function refreshCookieOptions() {
   return {
     httpOnly: true,
-    secure: env.NODE_ENV === "production",
+    secure: env.COOKIE_SECURE ? env.COOKIE_SECURE === "true" : env.NODE_ENV === "production",
     sameSite: "lax" as const,
     path: REFRESH_COOKIE_PATH,
     maxAge: env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000,
@@ -53,34 +48,12 @@ function toAuthUserDto(user: { id: string; name: string; email: string; isSuperA
 }
 
 authRouter.post(
-  "/register",
-  authRateLimit,
-  asyncHandler(async (req, res) => {
-    const body = registerSchema.parse(req.body);
-
-    const existing = await prisma.user.findUnique({ where: { email: body.email } });
-    if (existing) {
-      throw new HttpError(409, "An account with that email already exists");
-    }
-
-    const passwordHash = await bcrypt.hash(body.password, 12);
-    const user = await prisma.user.create({
-      data: { name: body.name, email: body.email, passwordHash },
-    });
-
-    const { accessToken, refreshToken } = await issueTokens(user.id);
-    res.cookie(REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions());
-    res.status(201).json({ user: toAuthUserDto(user), accessToken });
-  }),
-);
-
-authRouter.post(
   "/login",
   authRateLimit,
   asyncHandler(async (req, res) => {
     const body = loginSchema.parse(req.body);
 
-    const user = await prisma.user.findUnique({ where: { email: body.email } });
+    const user = await findUserByEmail(body.email);
     if (!user) {
       throw new HttpError(401, "Invalid email or password");
     }
@@ -112,8 +85,9 @@ authRouter.post(
       throw new HttpError(401, "Refresh token is invalid or expired");
     }
 
-    // Rotate: revoke the used token and issue a fresh pair.
-    await prisma.refreshToken.update({ where: { id: stored.id }, data: { revokedAt: new Date() } });
+    // Rotate: revoke the used token and issue a fresh pair. Two tabs can send
+    // the same token at once; both are let through, but it is revoked once.
+    await prisma.refreshToken.updateMany({ where: { id: stored.id, revokedAt: null }, data: { revokedAt: new Date() } });
 
     const user = await prisma.user.findUnique({ where: { id: stored.userId } });
     if (!user) {

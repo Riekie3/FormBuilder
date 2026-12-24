@@ -33,3 +33,11 @@ describe("renderSafeMarkdown", () => {
     expect(result).not.toContain('"onclick="');
   });
 });
+
+describe("renderSafeMarkdown underscores", () => {
+  it("leaves underscores in links and words alone", () => {
+    expect(renderSafeMarkdown("[_docs_](https://example.com/a_b_c) snake_case_name")).toBe(
+      '<a href="https://example.com/a_b_c" target="_blank" rel="noopener noreferrer"><em>docs</em></a> snake_case_name',
+    );
+  });
+});

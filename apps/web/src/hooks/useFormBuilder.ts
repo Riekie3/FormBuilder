@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FieldDto, FieldOption, FieldType, FormDetailDto, LookupDataset } from "@sfb/shared";
-import { fieldSupportsOptions, FIELD_TYPE_LABELS } from "@sfb/shared";
+import { fieldSupportsOptions, FIELD_TYPE_LABELS, remapFieldRefs } from "@sfb/shared";
 import { useAuth } from "@/context/AuthContext";
 import { useDebouncedCallback } from "@/hooks/useDebouncedCallback";
+import { typingSignature } from "@/lib/editCoalescing";
 
 export type SaveStatus = "idle" | "saving" | "saved" | "error";
 
@@ -15,6 +16,8 @@ export interface SelectModifiers {
 }
 
 const HISTORY_LIMIT = 50;
+// Keystrokes closer together than this belong to the same undo step.
+const TYPING_WINDOW_MS = 1000;
 
 function tempId() {
   return `tmp-${crypto.randomUUID()}`;
@@ -95,6 +98,12 @@ export function useFormBuilder(formId: string) {
   const [, setHistoryVersion] = useState(0);
   const dragSnapshotRef = useRef<FieldDto[] | null>(null);
   const clipboardRef = useRef<FieldDto[] | null>(null);
+  const lastEditRef = useRef<{ signature: string; at: number } | null>(null);
+  // Every temporary id that has since been given a real one, and the save
+  // currently in flight — saves run one at a time so a newer payload never
+  // re-creates fields the previous one is still creating.
+  const idMapRef = useRef(new Map<string, string>());
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     fieldsRef.current = fields;
@@ -119,83 +128,63 @@ export function useFormBuilder(formId: string) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [formId]);
 
-  const persistFields = useCallback(
+  // Swaps temporary ids for the real ones everywhere they might be held:
+  // fields and the references between them, undo/redo, clipboard, selection.
+  const adoptIds = useCallback((idMap: Map<string, string>) => {
+    const remap = (f: FieldDto): FieldDto => {
+      const next = remapFieldRefs(f, idMap);
+      return { ...next, id: idMap.get(f.id) ?? f.id };
+    };
+    historyRef.current.past = historyRef.current.past.map((s) => s.map(remap));
+    historyRef.current.future = historyRef.current.future.map((s) => s.map(remap));
+    clipboardRef.current = clipboardRef.current?.map(remap) ?? null;
+    dragSnapshotRef.current = dragSnapshotRef.current?.map(remap) ?? null;
+    fieldsRef.current = fieldsRef.current.map(remap);
+    setFields((prev) => prev.map(remap));
+    setSelectedIds((prev) => new Set([...prev].map((id) => idMap.get(id) ?? id)));
+  }, []);
+
+  const saveFields = useCallback(
     async (toSave: FieldDto[]) => {
-      dirtyRef.current = false;
       setSaveStatus("saving");
       const payload = {
-        fields: toSave.map((f) => ({
-          id: f.id.startsWith("tmp-") ? undefined : f.id,
-          type: f.type,
-          label: f.label,
-          required: f.required,
-          order: f.order,
-          config: f.config,
-        })),
+        fields: toSave.map((queued) => {
+          // This snapshot may predate the previous save's new ids.
+          const f = remapFieldRefs(queued, idMapRef.current);
+          return {
+            id: idMapRef.current.get(f.id) ?? f.id,
+            type: f.type,
+            label: f.label,
+            required: f.required,
+            order: f.order,
+            config: f.config,
+          };
+        }),
       };
       const res = await authFetch(`/api/forms/${formId}/fields`, { method: "PUT", body: JSON.stringify(payload) });
       if (!res.ok) {
         setSaveStatus("error");
         return;
       }
-      const body = await res.json();
-      const serverFields: FieldDto[] = body.fields;
-      // Only produce a new array (and thus re-trigger the autosave effect) when a
-      // temp id is actually being replaced — otherwise this resolves into an
-      // infinite save loop, since a fresh array reference always re-fires the effect.
-      setFields((prev) => {
-        if (!prev.some((f) => f.id.startsWith("tmp-"))) return prev;
-        const idMap = new Map<string, string>();
-        const next = prev.map((f, i) => {
-          if (f.id.startsWith("tmp-") && serverFields[i]) {
-            idMap.set(f.id, serverFields[i].id);
-            return { ...f, id: serverFields[i].id };
-          }
-          return f;
-        });
-        // A tmp- id that just became real might still be embedded in an
-        // older history snapshot's Calculation formula token or condition
-        // fieldId — remap those too, or an undo/redo could resurrect a
-        // reference nothing points to anymore.
-        if (idMap.size > 0) {
-          const remapField = (f: FieldDto): FieldDto => {
-            let changed = false;
-            const config = { ...f.config };
-            if (config.formula) {
-              const remapped = config.formula.replace(/\{([^}]+)\}/g, (m, id) =>
-                idMap.has(id) ? `{${idMap.get(id)}}` : m,
-              );
-              if (remapped !== config.formula) {
-                config.formula = remapped;
-                changed = true;
-              }
-            }
-            if (config.conditions?.some((c) => idMap.has(c.fieldId))) {
-              config.conditions = config.conditions.map((c) =>
-                idMap.has(c.fieldId) ? { ...c, fieldId: idMap.get(c.fieldId)! } : c,
-              );
-              changed = true;
-            }
-            const id = idMap.get(f.id) ?? f.id;
-            return changed || id !== f.id ? { ...f, id, config } : f;
-          };
-          const remapSnapshot = (snapshot: FieldDto[]) => snapshot.map(remapField);
-          historyRef.current.past = historyRef.current.past.map(remapSnapshot);
-          historyRef.current.future = historyRef.current.future.map(remapSnapshot);
-          // selectedIds is compared directly against field.id elsewhere
-          // (removeFields, duplicateFields, the page's selectedField lookup)
-          // — left un-remapped, a field selected right before an autosave
-          // reconciles its tmp- id would silently stop matching anything.
-          setSelectedIds((prevSelected) => {
-            if (![...prevSelected].some((id) => idMap.has(id))) return prevSelected;
-            return new Set([...prevSelected].map((id) => idMap.get(id) ?? id));
-          });
-        }
-        return next;
-      });
+      const body: { idMap: Record<string, string> } = await res.json();
+      const assigned = new Map(Object.entries(body.idMap));
+      // Only touch state when ids actually changed. dirtyRef stays as it is,
+      // so this never triggers another save by itself.
+      if (assigned.size > 0) {
+        assigned.forEach((real, temp) => idMapRef.current.set(temp, real));
+        adoptIds(assigned);
+      }
       setSaveStatus("saved");
     },
-    [authFetch, formId],
+    [adoptIds, authFetch, formId],
+  );
+
+  const persistFields = useCallback(
+    (toSave: FieldDto[]) => {
+      dirtyRef.current = false;
+      saveChainRef.current = saveChainRef.current.then(() => saveFields(toSave)).catch(() => setSaveStatus("error"));
+    },
+    [saveFields],
   );
 
   const debouncedPersist = useDebouncedCallback(persistFields, 900);
@@ -207,19 +196,20 @@ export function useFormBuilder(formId: string) {
   }, [fields]);
 
   const pushHistory = useCallback((snapshot: FieldDto[]) => {
+    lastEditRef.current = null;
     historyRef.current.past.push(snapshot);
     if (historyRef.current.past.length > HISTORY_LIMIT) historyRef.current.past.shift();
     historyRef.current.future = [];
     setHistoryVersion((v) => v + 1);
   }, []);
 
+  // `at` inserts at that position; without it the field goes to the end.
   const addField = useCallback(
-    (type: FieldType) => {
+    (type: FieldType, at?: number) => {
       pushHistory(fieldsRef.current);
       dirtyRef.current = true;
-      setFields((prev) => [
-        ...prev,
-        {
+      setFields((prev) => {
+        const added: FieldDto = {
           id: tempId(),
           type,
           // A page break's label is an optional *next page* title, not
@@ -229,15 +219,24 @@ export function useFormBuilder(formId: string) {
           required: false,
           order: prev.length,
           config: defaultConfigFor(type),
-        },
-      ]);
+        };
+        const index = at ?? prev.length;
+        return [...prev.slice(0, index), added, ...prev.slice(index)].map((f, i) => ({ ...f, order: i }));
+      });
     },
     [pushHistory],
   );
 
   const updateField = useCallback(
     (id: string, patch: Partial<FieldDto>) => {
-      pushHistory(fieldsRef.current);
+      const field = fieldsRef.current.find((f) => f.id === id);
+      const signature = field ? typingSignature(field, patch) : null;
+      const last = lastEditRef.current;
+      const now = Date.now();
+      if (!signature || last?.signature !== signature || now - last.at > TYPING_WINDOW_MS) {
+        pushHistory(fieldsRef.current);
+      }
+      lastEditRef.current = signature ? { signature, at: now } : null;
       dirtyRef.current = true;
       setFields((prev) => prev.map((f) => (f.id === id ? { ...f, ...patch } : f)));
     },
@@ -366,6 +365,7 @@ export function useFormBuilder(formId: string) {
     const { past } = historyRef.current;
     if (past.length === 0) return;
     const previous = past.pop()!;
+    lastEditRef.current = null;
     historyRef.current.future.push(fieldsRef.current);
     dirtyRef.current = true;
     setFields(previous);
@@ -377,6 +377,7 @@ export function useFormBuilder(formId: string) {
     const { future } = historyRef.current;
     if (future.length === 0) return;
     const next = future.pop()!;
+    lastEditRef.current = null;
     historyRef.current.past.push(fieldsRef.current);
     dirtyRef.current = true;
     setFields(next);
@@ -450,7 +451,21 @@ export function useFormBuilder(formId: string) {
     [authFetch, formId],
   );
 
-  const debouncedMetaSave = useDebouncedCallback(updateFormMetaImmediate, 700);
+  // Title, product code and datasets share one timer, so their changes are
+  // merged — otherwise the later edit would cancel the earlier one.
+  const metaPatchRef = useRef<Parameters<typeof updateFormMetaImmediate>[0]>({});
+  const flushMeta = useDebouncedCallback(() => {
+    const patch = metaPatchRef.current;
+    metaPatchRef.current = {};
+    void updateFormMetaImmediate(patch);
+  }, 700);
+  const debouncedMetaSave = useCallback(
+    (patch: Parameters<typeof updateFormMetaImmediate>[0]) => {
+      Object.assign(metaPatchRef.current, patch);
+      flushMeta();
+    },
+    [flushMeta],
+  );
 
   return {
     form,

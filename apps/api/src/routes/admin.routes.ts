@@ -6,6 +6,7 @@ import { asyncHandler, HttpError } from "../middleware/errorHandler";
 import type { AdminUserDto, DepartmentDto, MembershipDto, RoleDto } from "@sfb/shared";
 import type { Department as PrismaDepartment, Role as PrismaRole } from "@prisma/client";
 
+import { createUser, newUserSchema } from "../lib/users";
 export const adminRouter = Router();
 adminRouter.use(requireAuth, requireSuperAdmin);
 
@@ -112,7 +113,17 @@ adminRouter.delete(
   }),
 );
 
-// --- Users (read-only list, for assigning memberships) -----------------------
+// --- Users -------------------------------------------------------------------
+// There is no public sign-up: an administrator creates each account.
+
+adminRouter.post(
+  "/users",
+  asyncHandler(async (req, res) => {
+    const body = newUserSchema.parse(req.body);
+    const u = await createUser(body);
+    res.status(201).json({ user: { id: u.id, name: u.name, email: u.email, isSuperAdmin: u.isSuperAdmin } });
+  }),
+);
 
 adminRouter.get(
   "/users",

@@ -1,7 +1,6 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 
@@ -72,12 +71,7 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <p className="mt-6 text-center text-sm text-slate-500 dark:text-slate-400">
-          Don&apos;t have an account?{" "}
-          <Link href="/register" className="font-medium text-brand-600 dark:text-brand-400">
-            Sign up
-          </Link>
-        </p>
+        <p className="mt-6 text-center text-sm text-slate-500 dark:text-slate-400">Need an account? Ask your administrator.</p>
       </div>
     </div>
   );

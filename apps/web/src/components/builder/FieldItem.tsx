@@ -1,9 +1,10 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { useDrag, useDrop } from "react-dnd";
 import { ChevronDown, ChevronUp, Copy, GripVertical, Trash2 } from "lucide-react";
-import type { FieldDto } from "@sfb/shared";
+import type { FieldDto, FieldType } from "@sfb/shared";
+import { dropSide, type DropSide } from "@/lib/dropPosition";
 import type { SelectModifiers } from "@/hooks/useFormBuilder";
 import { FormFieldRenderer } from "@/components/FormFieldRenderer";
 import { widthSpanClass } from "@/lib/fieldWidth";
@@ -25,6 +26,8 @@ interface Props {
   onMove: (dragIndex: number, hoverIndex: number) => void;
   onDragStart: () => void;
   onDragEnd: () => void;
+  // A new field dragged from the palette and dropped beside this one.
+  onInsert: (type: FieldType, index: number) => void;
   // The keyboard/button alternative to drag-to-reorder — no pointer
   // precision needed, and (unlike drag) fully exercisable by a screen
   // reader or anything else that can't perform a drag gesture.
@@ -44,6 +47,7 @@ export function FieldItem({
   onMove,
   onDragStart,
   onDragEnd,
+  onInsert,
   onMoveUp,
   onMoveDown,
   isFirst,
@@ -65,25 +69,40 @@ export function FieldItem({
     [field.id, index, onDragStart, onDragEnd],
   );
 
-  const [, drop] = useDrop<DragItem>(
+  const fullWidth = (field.config.width ?? "full") === "full";
+  const [insertSide, setInsertSide] = useState<DropSide>("before");
+
+  const [{ isPaletteOver }, drop] = useDrop<DragItem & { fieldType: FieldType }, object, { isPaletteOver: boolean }>(
     () => ({
-      accept: DND_TYPES.CANVAS_FIELD,
+      accept: [DND_TYPES.CANVAS_FIELD, DND_TYPES.PALETTE_FIELD],
       hover(item, monitor) {
-        if (!ref.current || item.index === index) return;
-        const hoverRect = ref.current.getBoundingClientRect();
-        const hoverMiddleY = (hoverRect.bottom - hoverRect.top) / 2;
-        const clientOffset = monitor.getClientOffset();
-        if (!clientOffset) return;
-        const hoverClientY = clientOffset.y - hoverRect.top;
-
-        if (item.index < index && hoverClientY < hoverMiddleY) return;
-        if (item.index > index && hoverClientY > hoverMiddleY) return;
-
+        const pointer = monitor.getClientOffset();
+        if (!ref.current || !pointer) return;
+        const side = dropSide(ref.current.getBoundingClientRect(), pointer, fullWidth);
+        if (monitor.getItemType() === DND_TYPES.PALETTE_FIELD) {
+          setInsertSide(side);
+          return;
+        }
+        // Reorder only once the pointer crosses the middle, to avoid flicker.
+        if (item.index === index) return;
+        if (item.index < index && side === "before") return;
+        if (item.index > index && side === "after") return;
         onMove(item.index, index);
         item.index = index;
       },
+      drop(item, monitor) {
+        if (monitor.getItemType() !== DND_TYPES.PALETTE_FIELD) return undefined;
+        const pointer = monitor.getClientOffset();
+        const side = ref.current && pointer ? dropSide(ref.current.getBoundingClientRect(), pointer, fullWidth) : "after";
+        onInsert(item.fieldType, side === "after" ? index + 1 : index);
+        // A result tells the canvas the drop is already handled.
+        return {};
+      },
+      collect: (monitor) => ({
+        isPaletteOver: monitor.isOver() && monitor.getItemType() === DND_TYPES.PALETTE_FIELD,
+      }),
     }),
-    [index, onMove],
+    [index, fullWidth, onMove, onInsert],
   );
 
   drag(drop(ref));
@@ -94,8 +113,18 @@ export function FieldItem({
       onClick={(e) => onSelect({ ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey })}
       className={`group relative cursor-pointer rounded-xl border bg-white p-4 shadow-sm transition dark:bg-slate-900 ${widthSpanClass(field.config.width)} ${
         selected ? "border-brand-400 ring-2 ring-brand-100 dark:ring-brand-900" : "border-slate-200 dark:border-slate-800"
-      } ${isDragging ? "opacity-40" : ""}`}
+      } ${isDragging ? "!border-2 !border-dashed !border-brand-500 !bg-brand-50 opacity-60 dark:!bg-brand-950/30" : ""}`}
     >
+      {isPaletteOver && (
+        <div
+          data-testid="insert-guide"
+          className={`pointer-events-none absolute z-10 rounded-full bg-brand-500 ${
+            fullWidth
+              ? `inset-x-0 h-1 ${insertSide === "before" ? "-top-2" : "-bottom-2"}`
+              : `inset-y-0 w-1 ${insertSide === "before" ? "-left-2" : "-right-2"}`
+          }`}
+        />
+      )}
       <div className="mb-2 flex items-center justify-between">
         <div className="flex items-center gap-2 text-xs font-medium text-slate-400">
           <GripVertical size={14} className="cursor-grab" />

@@ -1,7 +1,21 @@
 import { prisma } from "../src/lib/prisma";
 import { createApp } from "../src/app";
+import express from "express";
+import { createUser } from "../src/lib/users";
 
-export const app = createApp();
+// There is no public sign-up, but almost every test needs a fresh account:
+// this test-only route creates one and then runs the real login.
+export const app = express();
+app.post("/api/auth/register", express.json(), async (req, res, next) => {
+  try {
+    await createUser(req.body);
+    req.url = "/api/auth/login";
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
+app.use(createApp());
 
 export async function resetDb() {
   await prisma.answer.deleteMany();

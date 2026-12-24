@@ -4,7 +4,8 @@ An original, Jotform-inspired online form builder: drag-and-drop form design, a
 public form renderer, response collection with CSV export, and JWT auth — built
 as a TypeScript monorepo (Next.js + Express + Prisma/PostgreSQL).
 
-This is **Phases 1-3 plus Phase 4a-4p of 8** on the roadmap: core form
+An internal tool, not a product for sale: you sign in, build forms, publish them
+and read what comes back. **Phases 1-4 of 8** on the roadmap are done: core form
 building/submission, department-based roles and permissions, a
 single-level approval workflow, 13 additional field types (Address, Rating,
 Signature, Divider, Heading, HTML Block, Hidden, Rich Text, Calculation,
@@ -16,7 +17,8 @@ one-question-per-page conversational layout, half/third-width fields for
 side-by-side layouts, a printable fill-by-hand view of a form, one-click
 form duplication, portable JSON export/import of a form's design, a
 Lookup field with per-form, autocomplete-backed reference lists, and
-keyboard/button field reordering as a non-drag alternative. See
+keyboard/button field reordering as a non-drag alternative, and drag
+alignment guides. See
 [Roadmap](#roadmap) for what's planned in each later phase.
 
 ## Stack
@@ -42,6 +44,10 @@ keyboard/button field reordering as a non-drag alternative. See
 3. Visit `http://localhost` (via Nginx) or `http://localhost:3000` (web
    directly) / `http://localhost:4000` (API directly).
 
+There is no public sign-up. On a fresh Docker install set `ADMIN_EMAIL` and
+`ADMIN_PASSWORD` in `.env` to create the first administrator, who then adds
+everyone else from **Admin → Users**.
+
 ### Option B — Local development without Docker
 
 Requires Node.js 20+. If you don't have PostgreSQL installed, `npm run db:local`
@@ -66,7 +72,8 @@ npm run dev:api
 npm run dev:web
 ```
 
-Visit `http://localhost:3000`. Two seeded logins (both password `Demo1234!`):
+Visit `http://localhost:3000`. Two seeded logins (both password `Demo1234!`
+unless you set `SEED_PASSWORD` — do that for anything other people can reach):
 
 - `demo@smartformbuilder.dev` — super admin, sees `/dashboard/admin`
 - `colleague@smartformbuilder.dev` — regular user holding two roles in the
@@ -84,7 +91,7 @@ Also seeds one published "Contact Us" form (in Operations, requires approval
 npm run test:api
 ```
 
-Covers the auth flow (register/login/refresh rotation/me), form CRUD,
+Covers the auth flow (login/refresh rotation/me, admin-created accounts), form CRUD,
 ownership isolation, bulk field save with id-preserving upserts, publish/public
 visibility, the public submission → response → CSV export path,
 department-wide permission boundaries (admin-route gating, view/edit/delete
@@ -137,20 +144,18 @@ docker/       Dockerfiles + nginx.conf
   that HTML-escapes input first, then applies a small whitelist of regex
   transforms (bold/italic/http(s)-only links) — never raw HTML passthrough.
   The Calculation field's formula is evaluated by a hand-rolled recursive-
-  descent arithmetic parser (`apps/web/src/lib/safeFormula.ts`), never
+  descent arithmetic parser (`packages/shared/src/formula.ts`, used by the browser and by the server,
+  which recomputes every Calculation answer), never
   `eval()`/`new Function()`, so a form-builder-authored formula string can't
   execute arbitrary code. Custom CSS/JS injection is still deferred — see
   Roadmap.
 
 ## Roadmap
 
-This roadmap was reordered after reviewing the client's Statement of Work
-(Vital Technolabs, "Online Form Management System - NFI"): Roles/Permissions
-and Approval Workflows moved up from the back of the queue because the SOW
-treats both as core scope, and Platform/Admin/Storage moved ahead of Form
-Settings and Sharing since this project reads as an internal operations tool
-(departments, approval chains, product codes) rather than a public-facing form
-SaaS.
+Ordered from the client's Statement of Work ("Online Form Management System -
+NFI"): an internal operations tool with departments, approval chains and product
+codes. Nothing commercial (plans, billing, payments, white-labelling) is in
+scope.
 
 ### Phase 1 — Core foundation ✅ done
 
@@ -913,29 +918,33 @@ clicks and submissions silently do nothing. Easy to mistake for a real
 app bug; the fix is just deleting `.next` before every post-build `npm
 run dev:web` restart.)
 
-### Phase 4 continuation — Builder power features ⬜ not started
+### Phase 4q — Drag alignment guides ✅ done
 
-- **Alignment guides during drag**: the one item left in this backlog
-  slot. Needs live drag-position visual feedback, which isn't
-  meaningfully verifiable in this sandbox's browser pane (react-dnd's
-  HTML5 backend doesn't respond to synthetic drag events) — left for a
-  session where real drag interaction can be tested. Phase 4p above
-  covers the same underlying gap (reordering without relying on drag)
-  from a different, fully-verifiable angle in the meantime.
+- Column lines while dragging, showing where half- and third-width fields line up
+- A marker showing exactly where a field dragged from the palette will land
+  (before, it could only be added at the end)
+- The dragged card's landing slot is outlined, and side-by-side fields can be
+  reordered by dragging sideways
 
-(The builder UX polish item above is sourced from a competitive review of
-Jotform's public features page and their open-source `dnd-builder`
-library — not from their closed-source product code, which isn't public.
-Deliberately not chasing from that same review: 200+ native integrations
-— our Phase 8 webhooks/API let users wire up Zapier/Make themselves
-instead — HIPAA compliance, and offline mobile collection; all
-disproportionate effort for now.)
+### Reliability and security pass ✅ done
+
+- Removing a field no longer destroys its answers; Undo restores the same field
+- Conditions, formulas and piping survive first save, duplicate and import
+- Signatures submit and draw under the cursor
+- Only a form's owner or a super admin can change approval settings or its
+  department; deleting a response needs delete permission
+- The server recomputes calculations and checks choices; CSV export cannot run
+  spreadsheet formulas
+- Responses are paged; the forms list no longer queries once per form
+- Next.js and Zod security updates; Docker build and compose settings corrected
+  (not yet run under Docker)
 
 ### Phase 5 — Dashboard, Reporting & Data Lifecycle ⬜ not started
 
 - Analytics charts: daily/monthly submissions, conversion rate, average
   completion time
 - Per-column filtering, date-based filtering (SOW 2.5)
+- **Single-response view** showing signatures and long answers in full
 - Excel export, PDF export (SOW 2.6) — a blank-form print view already
   shipped in Phase 4k; this item is about exporting *response data*
 - **Auto-archive** (SOW 2.7): needs a clarified spec before building — global
@@ -945,36 +954,26 @@ disproportionate effort for now.)
 
 ### Phase 6 — Platform, Admin & Storage ⬜ not started
 
-- Full admin panel: users, plans, billing, storage, logs, system settings,
-  email templates
+- Admin panel: edit and deactivate users, password change and reset, storage,
+  logs, system settings, email templates
+- Automated checks on every push (tests, typecheck, lint)
+- Upgrade to Next.js 16; detect reuse of an old login token
 - OAuth login, 2FA
 - S3-compatible file storage — unlocks File/Image Upload (Phase 4) and
   **Video reference support** (SOW 2.7 — embed/reference example product
   videos)
-- Payment field (needs a payment provider, e.g. Stripe)
 
 ### Phase 7 — Form Settings & Anti-Spam ⬜ not started
 
 - Theme system, Custom CSS/JS injection
-- Password-protected forms, submission limits, submission scheduling,
-  redirect URL
-- Email notifications, autoresponders
-- Spam protection, reCAPTCHA, Cloudflare Turnstile
-- **White-labeling**: remove the "Built with Smart Form Builder" public-form
-  footer, custom domain support (from the Jotform competitive review)
+- Password-protected forms, **closing date and response limits**, submission
+  scheduling, redirect URL
+- **Email notifications** (new response, awaiting approval), autoresponders
+- Spam protection: hidden honeypot field first, then Cloudflare Turnstile if needed
+- Custom domain support
 
 ### Phase 8 — Sharing & Templates ⬜ not started
 
 - Templates gallery (beyond the one seeded "Contact Form")
 - QR codes, iframe/popup/WordPress/HTML embeds
 - Public API keys, webhooks, documented REST API (OpenAPI/Swagger)
-
-## Gaps in the client SOW itself (not engineering work)
-
-Separate from the phases above — these are things to get answered/added to
-the actual Statement of Work document, not code to build: an out-of-scope
-list, a real timeline (currently "to be defined"), pricing/payment
-milestones, non-functional requirements (expected volume, security/
-compliance, hosting/data residency), client responsibilities/RACI, a
-change-request process, post-launch support/warranty terms, and IP/
-confidentiality (may already live in a separate contract).

@@ -13,6 +13,9 @@ export function createApp() {
   const app = express();
 
   app.disable("x-powered-by");
+  // Behind nginx / the Next.js proxy, take the client IP from X-Forwarded-For
+  // so rate limits are per visitor instead of shared by everyone.
+  app.set("trust proxy", /^\d+$/.test(env.TRUST_PROXY) ? Number(env.TRUST_PROXY) : env.TRUST_PROXY);
   app.use(helmet());
   app.use(
     cors({
