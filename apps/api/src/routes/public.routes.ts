@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { asyncHandler, HttpError } from "../middleware/errorHandler";
-import { publicSubmissionRateLimit } from "../middleware/rateLimit";
+import { publicSubmissionRateLimit, publicViewRateLimit } from "../middleware/rateLimit";
 import { sha256Hex } from "../lib/hash";
 import {
   computeVisibleFieldIds,
@@ -37,6 +37,8 @@ const submitSchema = z.object({
   // Present when this submission finishes a previously-saved draft — lets
   // the server clean up the now-redundant DraftResponse in the same request.
   resumeToken: z.string().optional(),
+  // How long the form was open; used for the average completion time.
+  durationSeconds: z.number().int().min(0).optional(),
 });
 
 const draftSaveSchema = z.object({
@@ -66,6 +68,20 @@ publicRouter.get(
       lookupDatasets: (form.lookupDatasets as unknown as LookupDataset[] | null) ?? [],
     };
     res.json({ form: dto });
+  }),
+);
+
+// Counted once per visitor session by the public page, for conversion rate.
+publicRouter.post(
+  "/forms/:slug/view",
+  publicViewRateLimit,
+  asyncHandler(async (req, res) => {
+    const form = await prisma.form.findUnique({ where: { slug: req.params.slug } });
+    if (!form || form.status !== "PUBLISHED") {
+      throw new HttpError(404, "This form isn't available");
+    }
+    await prisma.formView.create({ data: { formId: form.id } });
+    res.status(204).send();
   }),
 );
 
@@ -126,6 +142,8 @@ publicRouter.post(
       data: {
         formId: form.id,
         ipHash,
+        // Ignore implausible values (a tab left open for more than a day).
+        durationSeconds: body.durationSeconds && body.durationSeconds <= 86_400 ? body.durationSeconds : null,
         status: form.requiresApproval ? "PENDING" : null,
         answers: { create: validAnswers.map((a) => ({ fieldId: a.fieldId, value: a.value })) },
       },

@@ -24,3 +24,12 @@ export const publicSubmissionRateLimit = rateLimit({
   skip: skipInTests,
   message: { error: "Too many submissions. Please slow down." },
 });
+
+export const publicViewRateLimit = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: skipInTests,
+  message: { error: "Too many requests." },
+});

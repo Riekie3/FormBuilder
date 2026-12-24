@@ -1,4 +1,5 @@
 import { prisma } from "./prisma";
+import { archiveOldResponses } from "./archive";
 
 const DRAFT_TTL_DAYS = 90;
 const INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -14,7 +15,10 @@ export async function removeStaleRows() {
 }
 
 export function scheduleCleanup() {
-  const run = () => removeStaleRows().catch((err) => console.error("Cleanup failed", err));
+  const run = () =>
+    removeStaleRows()
+      .then(() => archiveOldResponses())
+      .catch((err) => console.error("Cleanup failed", err));
   run();
   setInterval(run, INTERVAL_MS).unref();
 }

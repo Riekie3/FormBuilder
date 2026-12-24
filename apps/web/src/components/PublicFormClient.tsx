@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import type { PublicFormDto } from "@sfb/shared";
 import { PreviewForm } from "@/components/PreviewForm";
@@ -13,6 +13,15 @@ export function PublicFormClient({ slug, form }: { slug: string; form: PublicFor
   const [draftAnswers, setDraftAnswers] = useState<Record<string, string> | null>(null);
   const [loadingDraft, setLoadingDraft] = useState(!!resumeToken);
   const [draftLoadError, setDraftLoadError] = useState(false);
+  const openedAtRef = useRef(Date.now());
+
+  // One view per browser session, for the form's conversion rate.
+  useEffect(() => {
+    const key = `sfb-view-${slug}`;
+    if (sessionStorage.getItem(key)) return;
+    sessionStorage.setItem(key, "1");
+    fetch(`${API_URL}/api/public/forms/${slug}/view`, { method: "POST" }).catch(() => {});
+  }, [slug]);
 
   // A resume link's draft is fetched once on load — PreviewForm only reads
   // initialValues at mount (a lazy useState initializer), so this has to
@@ -55,6 +64,8 @@ export function PublicFormClient({ slug, form }: { slug: string; form: PublicFor
       body: JSON.stringify({
         answers: Object.entries(answers).map(([fieldId, value]) => ({ fieldId, value })),
         resumeToken: submissionResumeToken ?? undefined,
+        // A resumed draft was partly filled earlier, so its time is unknown.
+        durationSeconds: submissionResumeToken ? undefined : Math.round((Date.now() - openedAtRef.current) / 1000),
       }),
     });
     if (!res.ok) {

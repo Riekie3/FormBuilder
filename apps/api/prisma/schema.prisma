@@ -153,6 +153,9 @@ model Form {
   // Scoped to this form only — not a global, cross-form library — but any
   // number of Lookup fields within it can share the same dataset.
   lookupDatasets Json @default("[]")
+  // Responses older than this are hidden (never deleted). Null = never.
+  archiveAfterDays Int?
+  views            FormView[]
   fields      Field[]
   responses   Response[]
   drafts      DraftResponse[]
@@ -183,6 +186,16 @@ model Field {
   @@index([formId])
 }
 
+// One row per visitor session that opened a public form (for conversion rate).
+model FormView {
+  id        String   @id @default(cuid())
+  formId    String
+  form      Form     @relation(fields: [formId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([formId, createdAt])
+}
+
 model Response {
   id          String         @id @default(cuid())
   formId      String
@@ -190,6 +203,11 @@ model Response {
   answers     Answer[]
   submittedAt DateTime       @default(now())
   ipHash      String?
+  // Time from opening the form to submitting; unknown for resumed drafts.
+  durationSeconds Int?
+  archivedAt      DateTime?
+  // Set when someone restores it, so auto-archive leaves it alone.
+  keepActive      Boolean   @default(false)
   // Null unless the form has requiresApproval — see ResponseStatus above.
   status           ResponseStatus?
   decidedByUserId  String?

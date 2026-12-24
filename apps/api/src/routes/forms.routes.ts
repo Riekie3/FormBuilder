@@ -5,7 +5,6 @@ import { prisma } from "../lib/prisma";
 import { requireAuth } from "../middleware/auth";
 import { asyncHandler, HttpError } from "../middleware/errorHandler";
 import { slugify } from "../lib/slug";
-import { toCsv } from "../lib/csv";
 import {
   canCreateInDepartment,
   canDecideOnForm,
@@ -13,49 +12,17 @@ import {
   resolveFormPermissions,
   viewableDepartmentIds,
 } from "../lib/permissions";
-import { FIELD_TYPES, isLayoutField, remapFieldRefs } from "@sfb/shared";
+import { FIELD_TYPES, remapFieldRefs } from "@sfb/shared";
 import type { FieldDto, FormDetailDto, FormSummaryDto, LookupDataset, ResponseDto } from "@sfb/shared";
 import type { Field as PrismaField, Form as PrismaForm, Prisma } from "@prisma/client";
 
+import { FORM_INCLUDE, liveFields, loadAccessibleForm, toFieldDto, type FormWithRelations } from "../lib/formAccess";
+import { responsesRouter } from "./responses.routes";
+import { archiveOldResponses } from "../lib/archive";
+
 export const formsRouter = Router();
 formsRouter.use(requireAuth);
-
-type FormWithRelations = PrismaForm & {
-  department: { name: string } | null;
-  approverRole: { name: string } | null;
-};
-
-const FORM_INCLUDE = {
-  department: { select: { name: true } },
-  approverRole: { select: { name: true } },
-} as const;
-
-/**
- * Loads a form and enforces the requested action against the caller's
- * resolved permissions. `view` failures 404 (hide existence from users with
- * no access at all); `edit`/`delete` failures on a form the caller *can* see
- * are a 403, since they already know it exists.
- */
-async function loadAccessibleForm(
-  formId: string,
-  userId: string,
-  requiredAction: "view" | "edit" | "delete",
-): Promise<FormWithRelations> {
-  const form = await prisma.form.findUnique({ where: { id: formId }, include: FORM_INCLUDE });
-  if (!form) throw new HttpError(404, "Form not found");
-
-  const perms = await resolveFormPermissions(userId, form);
-  if (!perms.canView) throw new HttpError(404, "Form not found");
-  if (requiredAction === "edit" && !perms.canEdit) throw new HttpError(403, "You don't have permission to edit this form");
-  if (requiredAction === "delete" && !perms.canDelete) throw new HttpError(403, "You don't have permission to delete this form");
-
-  return form;
-}
-
-/** The fields currently on a form (removed ones are kept only for their answers). */
-function liveFields(formId: string) {
-  return prisma.field.findMany({ where: { formId, deletedAt: null }, orderBy: { order: "asc" } });
-}
+formsRouter.use(responsesRouter);
 
 /**
  * Builds rows for brand-new fields: assigns fresh ids and rewrites every
@@ -69,17 +36,6 @@ function cloneFields(fields: { ref?: string; type: PrismaField["type"]; label: s
     const { label, config } = remapFieldRefs({ label: f.label, config: f.config as FieldDto["config"] }, idMap);
     return { id: ids[i], type: f.type, label, required: f.required, order: f.order, config: config as Prisma.InputJsonValue };
   });
-}
-
-function toFieldDto(field: PrismaField): FieldDto {
-  return {
-    id: field.id,
-    type: field.type,
-    label: field.label,
-    required: field.required,
-    order: field.order,
-    config: (field.config as FieldDto["config"]) ?? {},
-  };
 }
 
 async function toSummaryDto(
@@ -116,6 +72,7 @@ async function toSummaryDto(
     canApprove,
     pendingCount,
     oneQuestionPerPage: form.oneQuestionPerPage,
+    archiveAfterDays: form.archiveAfterDays,
     createdAt: form.createdAt.toISOString(),
     updatedAt: form.updatedAt.toISOString(),
   };
@@ -146,6 +103,7 @@ const updateFormSchema = z.object({
   productCode: z.string().trim().max(120).nullable().optional(),
   oneQuestionPerPage: z.boolean().optional(),
   lookupDatasets: z.array(lookupDatasetSchema).max(20).optional(),
+  archiveAfterDays: z.number().int().min(1).max(3650).nullable().optional(),
 });
 
 const fieldOptionSchema = z.object({
@@ -435,9 +393,10 @@ formsRouter.patch(
     const changesControl =
       (body.departmentId !== undefined && body.departmentId !== form.departmentId) ||
       (body.requiresApproval !== undefined && body.requiresApproval !== form.requiresApproval) ||
-      (body.approverRoleId !== undefined && body.approverRoleId !== form.approverRoleId);
+      (body.approverRoleId !== undefined && body.approverRoleId !== form.approverRoleId) ||
+      (body.archiveAfterDays !== undefined && body.archiveAfterDays !== form.archiveAfterDays);
     if (changesControl && form.ownerId !== req.userId && !(await isSuperAdmin(req.userId!))) {
-      throw new HttpError(403, "Only the form's owner can change its department or approval settings");
+      throw new HttpError(403, "Only the form's owner can change its department, approval or archive settings");
     }
 
     const nextDepartmentId = body.departmentId !== undefined ? body.departmentId : form.departmentId;
@@ -467,9 +426,11 @@ formsRouter.patch(
         ...(body.productCode !== undefined ? { productCode: body.productCode || null } : {}),
         ...(body.oneQuestionPerPage !== undefined ? { oneQuestionPerPage: body.oneQuestionPerPage } : {}),
         ...(body.lookupDatasets !== undefined ? { lookupDatasets: body.lookupDatasets } : {}),
+        ...(body.archiveAfterDays !== undefined ? { archiveAfterDays: body.archiveAfterDays } : {}),
       },
       include: FORM_INCLUDE,
     });
+    if (body.archiveAfterDays) await archiveOldResponses(form.id);
 
     const [responseCount, perms] = await Promise.all([
       prisma.response.count({ where: { formId: form.id } }),
@@ -631,73 +592,6 @@ formsRouter.put(
   }),
 );
 
-const PAGE_SIZE = 50;
-
-// GET /api/forms/:id/responses?search=&page=
-formsRouter.get(
-  "/:id/responses",
-  asyncHandler(async (req, res) => {
-    const form = await loadAccessibleForm(req.params.id, req.userId!, "view");
-    const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
-    const page = Math.max(1, Number.parseInt(String(req.query.page ?? "1"), 10) || 1);
-    const where: Prisma.ResponseWhereInput = {
-      formId: form.id,
-      ...(search ? { answers: { some: { value: { contains: search, mode: "insensitive" } } } } : {}),
-    };
-
-    const [total, responses] = await Promise.all([
-      prisma.response.count({ where }),
-      prisma.response.findMany({
-        where,
-        orderBy: { submittedAt: "desc" },
-        include: { answers: true, decidedBy: { select: { name: true } } },
-        skip: (page - 1) * PAGE_SIZE,
-        take: PAGE_SIZE,
-      }),
-    ]);
-
-    const dtos: ResponseDto[] = responses.map((r) => ({
-      id: r.id,
-      submittedAt: r.submittedAt.toISOString(),
-      answers: r.answers.map((a) => ({ fieldId: a.fieldId, value: a.value })),
-      status: r.status,
-      decidedByName: r.decidedBy?.name ?? null,
-      decidedAt: r.decidedAt?.toISOString() ?? null,
-      decisionComment: r.decisionComment,
-    }));
-    res.json({ responses: dtos, total, page, pageSize: PAGE_SIZE });
-  }),
-);
-
-// GET /api/forms/:id/responses/export — CSV
-formsRouter.get(
-  "/:id/responses/export",
-  asyncHandler(async (req, res) => {
-    const form = await loadAccessibleForm(req.params.id, req.userId!, "view");
-    const fields = (await liveFields(form.id)).filter((f) => !isLayoutField(f.type));
-    const responses = await prisma.response.findMany({
-      where: { formId: form.id },
-      orderBy: { submittedAt: "asc" },
-      include: { answers: true },
-    });
-
-    const headers = ["Submitted At", ...(form.requiresApproval ? ["Status"] : []), ...fields.map((f) => f.label)];
-    const rows = responses.map((r) => {
-      const byField = new Map(r.answers.map((a) => [a.fieldId, a.value]));
-      return [
-        r.submittedAt.toISOString(),
-        ...(form.requiresApproval ? [r.status ?? ""] : []),
-        ...fields.map((f) => byField.get(f.id) ?? ""),
-      ];
-    });
-
-    const csv = toCsv(headers, rows);
-    res.setHeader("Content-Type", "text/csv; charset=utf-8");
-    res.setHeader("Content-Disposition", `attachment; filename="${form.slug}-responses.csv"`);
-    res.send(csv);
-  }),
-);
-
 // DELETE /api/forms/:id/responses/:responseId — destroys collected data, so it
 // needs the delete permission, not just edit.
 formsRouter.delete(
@@ -757,6 +651,7 @@ formsRouter.patch(
       decidedByName: updated.decidedBy?.name ?? null,
       decidedAt: updated.decidedAt?.toISOString() ?? null,
       decisionComment: updated.decisionComment,
+      archivedAt: updated.archivedAt?.toISOString() ?? null,
     };
     res.json({ response: dto });
   }),

@@ -5,7 +5,7 @@ public form renderer, response collection with CSV export, and JWT auth — buil
 as a TypeScript monorepo (Next.js + Express + Prisma/PostgreSQL).
 
 An internal tool, not a product for sale: you sign in, build forms, publish them
-and read what comes back. **Phases 1-4 of 8** on the roadmap are done: core form
+and read what comes back. **Phases 1-5 of 8** on the roadmap are done: core form
 building/submission, department-based roles and permissions, a
 single-level approval workflow, 13 additional field types (Address, Rating,
 Signature, Divider, Heading, HTML Block, Hidden, Rich Text, Calculation,
@@ -18,7 +18,8 @@ side-by-side layouts, a printable fill-by-hand view of a form, one-click
 form duplication, portable JSON export/import of a form's design, a
 Lookup field with per-form, autocomplete-backed reference lists, and
 keyboard/button field reordering as a non-drag alternative, and drag
-alignment guides. See
+alignment guides, and per-form analytics, response filtering, Excel/PDF export and
+auto-archive. See
 [Roadmap](#roadmap) for what's planned in each later phase.
 
 ## Stack
@@ -939,18 +940,17 @@ run dev:web` restart.)
 - Next.js and Zod security updates; Docker build and compose settings corrected
   (not yet run under Docker)
 
-### Phase 5 — Dashboard, Reporting & Data Lifecycle ⬜ not started
+### Phase 5 — Dashboard, Reporting & Data Lifecycle ✅ done
 
-- Analytics charts: daily/monthly submissions, conversion rate, average
-  completion time
-- Per-column filtering, date-based filtering (SOW 2.5)
-- **Single-response view** showing signatures and long answers in full
-- Excel export, PDF export (SOW 2.6) — a blank-form print view already
-  shipped in Phase 4k; this item is about exporting *response data*
-- **Auto-archive** (SOW 2.7): needs a clarified spec before building — global
-  setting or per-form? Does "archive" mean hidden-from-view or
-  export-then-delete? Has data-retention/compliance implications if
-  submissions contain personal data
+- Analytics per form: responses per day (30 days) and per month (12 months),
+  views, conversion rate and average completion time. Views and times are
+  recorded from this release on; older responses have neither
+- Date-range and per-column filtering (SOW 2.5); exports use the same filters
+- Single-response view with signatures and long answers in full
+- CSV and Excel export; PDF through a print-ready report and the browser's
+  "Save as PDF" (SOW 2.6)
+- Auto-archive (SOW 2.7): per form, after 30-365 days. Archived responses are
+  hidden, never deleted, and can be restored; ones awaiting approval stay
 
 ### Phase 6 — Platform, Admin & Storage ⬜ not started
 

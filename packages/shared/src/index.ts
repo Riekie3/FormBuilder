@@ -3,6 +3,7 @@
 
 export { evaluateFormula } from "./formula";
 export { remapFieldRefs } from "./refs";
+export { displayAnswerValue } from "./display";
 
 export const FIELD_TYPES = [
   "TEXT",
@@ -346,6 +347,8 @@ export interface FormSummaryDto {
   // "Conversational" display: one real question per page instead of the
   // PAGE_BREAK-grouped layout — see the Form model for the full rule.
   oneQuestionPerPage: boolean;
+  // Responses older than this are moved to the archive. Null = never.
+  archiveAfterDays: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -381,6 +384,23 @@ export interface ResponseDto {
   decidedByName: string | null;
   decidedAt: string | null;
   decisionComment: string | null;
+  archivedAt: string | null;
+}
+
+export interface ResponseFilter {
+  fieldId: string;
+  value: string;
+}
+
+export interface FormStatsDto {
+  total: number;
+  archived: number;
+  views: number;
+  // Submissions per view, counting only since views started being recorded.
+  conversionRate: number | null;
+  averageSeconds: number | null;
+  daily: { key: string; count: number }[];
+  monthly: { key: string; count: number }[];
 }
 
 export interface ResponsePageDto {
