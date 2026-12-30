@@ -8,7 +8,7 @@ import { asyncHandler, HttpError } from "../middleware/errorHandler";
 import { requireAuth } from "../middleware/auth";
 import { authRateLimit } from "../middleware/rateLimit";
 import { env } from "../env";
-import { findUserByEmail } from "../lib/users";
+import { findUserByEmail, hashPassword, passwordSchema, revokeSessions } from "../lib/users";
 import type { AuthUserDto } from "@sfb/shared";
 
 export const authRouter = Router();
@@ -62,6 +62,10 @@ authRouter.post(
     if (!valid) {
       throw new HttpError(401, "Invalid email or password");
     }
+    // Said only to someone who knows the password.
+    if (user.deactivatedAt) {
+      throw new HttpError(403, "This account has been deactivated");
+    }
 
     const { accessToken, refreshToken } = await issueTokens(user.id);
     res.cookie(REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions());
@@ -90,8 +94,9 @@ authRouter.post(
     await prisma.refreshToken.updateMany({ where: { id: stored.id, revokedAt: null }, data: { revokedAt: new Date() } });
 
     const user = await prisma.user.findUnique({ where: { id: stored.userId } });
-    if (!user) {
-      throw new HttpError(401, "Account no longer exists");
+    if (!user || user.deactivatedAt) {
+      res.clearCookie(REFRESH_COOKIE_NAME, { path: REFRESH_COOKIE_PATH });
+      throw new HttpError(401, "This account is no longer active");
     }
 
     const { accessToken, refreshToken } = await issueTokens(user.id);
@@ -112,6 +117,26 @@ authRouter.post(
       });
     }
     res.clearCookie(REFRESH_COOKIE_NAME, { path: REFRESH_COOKIE_PATH });
+    res.status(204).send();
+  }),
+);
+
+const changePasswordSchema = z.object({ currentPassword: z.string().min(1), newPassword: passwordSchema });
+
+authRouter.post(
+  "/password",
+  authRateLimit,
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const body = changePasswordSchema.parse(req.body);
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: req.userId } });
+    // 400, not 401: the session is fine, only the typed password is wrong.
+    if (!(await bcrypt.compare(body.currentPassword, user.passwordHash))) {
+      throw new HttpError(400, "Your current password is wrong");
+    }
+    await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(body.newPassword) } });
+    const token = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
+    await revokeSessions(user.id, token ? sha256Hex(token) : undefined);
     res.status(204).send();
   }),
 );

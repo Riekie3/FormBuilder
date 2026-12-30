@@ -61,6 +61,8 @@ model User {
   // A full admin panel (users, billing, logs) arrives in a later phase; this
   // flag is the minimal seed that phase builds on.
   isSuperAdmin  Boolean        @default(false)
+  // Set to block sign-in without losing the person's forms or decisions.
+  deactivatedAt DateTime?
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
   forms         Form[]

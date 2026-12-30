@@ -4,9 +4,9 @@ import { prisma } from "../lib/prisma";
 import { requireAuth, requireSuperAdmin } from "../middleware/auth";
 import { asyncHandler, HttpError } from "../middleware/errorHandler";
 import type { AdminUserDto, DepartmentDto, MembershipDto, RoleDto } from "@sfb/shared";
-import type { Department as PrismaDepartment, Role as PrismaRole } from "@prisma/client";
+import type { Department as PrismaDepartment, Role as PrismaRole, User as PrismaUser } from "@prisma/client";
 
-import { createUser, newUserSchema } from "../lib/users";
+import { createUser, findUserByEmail, hashPassword, newUserSchema, revokeSessions } from "../lib/users";
 export const adminRouter = Router();
 adminRouter.use(requireAuth, requireSuperAdmin);
 
@@ -25,6 +25,10 @@ function toRoleDto(r: PrismaRole): RoleDto {
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
   };
+}
+
+function toUserDto(u: PrismaUser): AdminUserDto {
+  return { id: u.id, name: u.name, email: u.email, isSuperAdmin: u.isSuperAdmin, active: !u.deactivatedAt };
 }
 
 // --- Departments -----------------------------------------------------------
@@ -121,7 +125,7 @@ adminRouter.post(
   asyncHandler(async (req, res) => {
     const body = newUserSchema.parse(req.body);
     const u = await createUser(body);
-    res.status(201).json({ user: { id: u.id, name: u.name, email: u.email, isSuperAdmin: u.isSuperAdmin } });
+    res.status(201).json({ user: toUserDto(u) });
   }),
 );
 
@@ -129,8 +133,46 @@ adminRouter.get(
   "/users",
   asyncHandler(async (_req, res) => {
     const users = await prisma.user.findMany({ orderBy: { name: "asc" } });
-    const dtos: AdminUserDto[] = users.map((u) => ({ id: u.id, name: u.name, email: u.email, isSuperAdmin: u.isSuperAdmin }));
-    res.json({ users: dtos });
+    res.json({ users: users.map(toUserDto) });
+  }),
+);
+
+const updateUserSchema = newUserSchema
+  .partial()
+  .extend({ isSuperAdmin: z.boolean().optional(), active: z.boolean().optional() });
+
+// Accounts are deactivated rather than deleted, so their forms and approval
+// history stay intact.
+adminRouter.patch(
+  "/users/:id",
+  asyncHandler(async (req, res) => {
+    const body = updateUserSchema.parse(req.body);
+    const user = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (!user) throw new HttpError(404, "User not found");
+
+    // Barring these on your own account also means an admin always remains.
+    if (user.id === req.userId) {
+      if (body.active === false) throw new HttpError(400, "You can't deactivate your own account");
+      if (body.isSuperAdmin === false) throw new HttpError(400, "You can't remove your own admin access");
+      if (body.password) throw new HttpError(400, "Change your own password from your account page");
+    }
+    if (body.email) {
+      const other = await findUserByEmail(body.email);
+      if (other && other.id !== user.id) throw new HttpError(409, "An account with that email already exists");
+    }
+
+    const updated = await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        name: body.name,
+        email: body.email?.toLowerCase(),
+        isSuperAdmin: body.isSuperAdmin,
+        ...(body.password ? { passwordHash: await hashPassword(body.password) } : {}),
+        ...(body.active === undefined ? {} : { deactivatedAt: body.active ? null : (user.deactivatedAt ?? new Date()) }),
+      },
+    });
+    if (body.password || body.active === false) await revokeSessions(user.id);
+    res.json({ user: toUserDto(updated) });
   }),
 );
 

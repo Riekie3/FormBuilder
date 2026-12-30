@@ -77,6 +77,15 @@ export function useAdmin() {
     [authFetch, reload],
   );
 
+  const updateUser = useCallback(
+    async (id: string, data: { name?: string; email?: string; password?: string; isSuperAdmin?: boolean; active?: boolean }) => {
+      const res = await authFetch(`/api/admin/users/${id}`, { method: "PATCH", body: JSON.stringify(data) });
+      if (!res.ok) throw new Error(await parseErrorBody(res, "Couldn't save user"));
+      await reload();
+    },
+    [authFetch, reload],
+  );
+
   const createRole = useCallback(
     async (data: { name: string; canView: boolean; canCreate: boolean; canEdit: boolean; canDelete: boolean }) => {
       const res = await authFetch("/api/admin/roles", { method: "POST", body: JSON.stringify(data) });
@@ -118,6 +127,7 @@ export function useAdmin() {
     roles,
     users,
     createUser,
+    updateUser,
     memberships,
     loading,
     error,

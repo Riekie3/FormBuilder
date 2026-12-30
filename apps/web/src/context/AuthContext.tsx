@@ -56,6 +56,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const refreshed = await refresh();
         if (refreshed) {
           res = await rawFetch(path, init);
+        } else {
+          // Signed out or deactivated elsewhere: send them to the sign-in page.
+          accessTokenRef.current = null;
+          setUser(null);
         }
       }
       return res;

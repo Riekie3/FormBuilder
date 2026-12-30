@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ClipboardCheck, LayoutGrid, LogOut, ShieldCheck } from "lucide-react";
+import { CircleUser, ClipboardCheck, LayoutGrid, LogOut, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
@@ -31,7 +31,14 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                 <ShieldCheck size={14} /> Admin
               </Link>
             )}
-            <span className="hidden text-sm text-slate-500 sm:block dark:text-slate-400">{user?.email}</span>
+            <Link
+              href="/dashboard/account"
+              title="Your account"
+              className="flex items-center gap-1.5 text-sm text-slate-500 hover:text-brand-600 dark:text-slate-400"
+            >
+              <CircleUser size={16} />
+              <span className="hidden sm:block">{user?.email}</span>
+            </Link>
             <ThemeToggle />
             <button
               type="button"

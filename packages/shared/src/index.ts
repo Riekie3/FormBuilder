@@ -461,6 +461,7 @@ export interface AdminUserDto {
   name: string;
   email: string;
   isSuperAdmin: boolean;
+  active: boolean;
 }
 
 export const FIELD_TYPE_LABELS: Record<FieldType, string> = {

@@ -952,10 +952,12 @@ run dev:web` restart.)
 - Auto-archive (SOW 2.7): per form, after 30-365 days. Archived responses are
   hidden, never deleted, and can be restored; ones awaiting approval stay
 
-### Phase 6 — Platform, Admin & Storage ⬜ not started
+### Phase 6 — Platform, Admin & Storage 🟡 in progress
 
-- Admin panel: edit and deactivate users, password change and reset, storage,
-  logs, system settings, email templates
+- ✅ User management: admins edit, deactivate and reset passwords; everyone
+  can change their own. Deactivating signs the person out at once and keeps
+  their forms
+- Admin panel: storage, logs, system settings, email templates
 - Automated checks on every push (tests, typecheck, lint)
 - Upgrade to Next.js 16; detect reuse of an old login token
 - OAuth login, 2FA
