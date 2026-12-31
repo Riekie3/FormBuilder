@@ -63,6 +63,13 @@ model User {
   isSuperAdmin  Boolean        @default(false)
   // Set to block sign-in without losing the person's forms or decisions.
   deactivatedAt DateTime?
+  // Two-factor sign-in. Secrets are encrypted; recovery codes are hashed.
+  totpSecret      String?
+  totpPending     String?
+  totpLastStep    Int?
+  totpFailures    Int       @default(0)
+  totpLockedUntil DateTime?
+  recoveryCodes   String[]  @default([])
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
   forms         Form[]
@@ -109,6 +116,20 @@ model Membership {
   @@unique([userId, departmentId, roleId])
   @@index([userId])
   @@index([departmentId])
+}
+
+// No relation to User: history outlives the account it describes.
+model ActivityLog {
+  id         String   @id @default(cuid())
+  createdAt  DateTime @default(now())
+  actorId    String
+  actorName  String
+  actorEmail String
+  action     String
+  detail     String   @default("")
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
 }
 
 model RefreshToken {

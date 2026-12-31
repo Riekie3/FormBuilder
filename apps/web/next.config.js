@@ -5,6 +5,7 @@ const nextConfig = {
   output: "standalone",
   // Stop `next dev` writing its own instruction file for AI assistants.
   agentRules: false,
+  experimental: { agentUpgrade: false },
   // Serve the API under the same origin as the app so a single tunnel (or
   // any single public URL) works without cross-origin CORS/cookie problems:
   // the browser only ever talks to this origin, and Next proxies /api/* to

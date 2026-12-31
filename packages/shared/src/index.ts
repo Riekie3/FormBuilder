@@ -424,6 +424,7 @@ export interface AuthUserDto {
   name: string;
   email: string;
   isSuperAdmin: boolean;
+  twoFactorEnabled: boolean;
 }
 
 export interface DepartmentDto {
@@ -462,6 +463,16 @@ export interface AdminUserDto {
   email: string;
   isSuperAdmin: boolean;
   active: boolean;
+  twoFactor: boolean;
+}
+
+export interface ActivityDto {
+  id: string;
+  createdAt: string;
+  actorName: string;
+  actorEmail: string;
+  action: string;
+  detail: string;
 }
 
 export const FIELD_TYPE_LABELS: Record<FieldType, string> = {

@@ -151,6 +151,20 @@ docker/       Dockerfiles + nginx.conf
   execute arbitrary code. Custom CSS/JS injection is still deferred — see
   Roadmap.
 
+## Two-factor sign-in
+
+Each person turns it on from their account page. An admin can reset it for
+someone who lost their phone. If the only admin loses both phone and recovery
+codes, run this on the server:
+
+```bash
+node apps/api/dist/reset-2fa.js someone@example.com
+# Docker: docker compose exec api node apps/api/dist/reset-2fa.js someone@example.com
+```
+
+Secrets are encrypted with a key derived from `JWT_REFRESH_SECRET`. Changing
+that value means setting 2FA up again; recovery codes keep working.
+
 ## Roadmap
 
 Ordered from the client's Statement of Work ("Online Form Management System -
@@ -964,7 +978,9 @@ run dev:web` restart.)
 - ✅ Next.js 16 upgrade
 - ✅ Reused login tokens are detected: replaying an exchanged token ends that
   sign-in
-- OAuth login, 2FA
+- ✅ Activity log: who did what, searchable by admins, kept for one year
+- ✅ Two-factor sign-in with authenticator apps, recovery codes and admin reset
+- OAuth login
 - S3-compatible file storage — unlocks File/Image Upload (Phase 4) and
   **Video reference support** (SOW 2.7 — embed/reference example product
   videos)

@@ -17,6 +17,7 @@ import type { FieldDto, FormDetailDto, FormSummaryDto, LookupDataset, ResponseDt
 import type { Field as PrismaField, Prisma } from "@prisma/client";
 
 import { FORM_INCLUDE, liveFields, loadAccessibleForm, toFieldDto, type FormWithRelations } from "../lib/formAccess";
+import { logActivity } from "../lib/activity";
 import { responsesRouter } from "./responses.routes";
 import { archiveOldResponses } from "../lib/archive";
 
@@ -315,6 +316,7 @@ formsRouter.post(
       },
       include: FORM_INCLUDE,
     });
+    await logActivity(req.userId!, "Created form", form.title);
     const dto = await toSummaryDto(form, 0, { canEdit: true, canDelete: true }, req.userId!);
     res.status(201).json({ form: dto });
   }),
@@ -350,6 +352,7 @@ formsRouter.post(
     });
 
     const dto = await toSummaryDto(form, 0, { canEdit: true, canDelete: true }, req.userId!);
+    await logActivity(req.userId!, "Imported form", form.title);
     res.status(201).json({ form: { ...dto, lookupDatasets: form.lookupDatasets as unknown as LookupDataset[] } });
   }),
 );
@@ -431,6 +434,13 @@ formsRouter.patch(
       include: FORM_INCLUDE,
     });
     if (body.archiveAfterDays) await archiveOldResponses(form.id);
+    if (body.status !== undefined && body.status !== form.status) {
+      await logActivity(req.userId!, body.status === "PUBLISHED" ? "Published form" : "Unpublished form", updated.title);
+    } else if (changesControl) {
+      await logActivity(req.userId!, "Changed form settings", updated.title);
+    } else {
+      await logActivity(req.userId!, "Edited form", updated.title, { coalesce: true });
+    }
 
     const [responseCount, perms] = await Promise.all([
       prisma.response.count({ where: { formId: form.id } }),
@@ -497,6 +507,7 @@ formsRouter.post(
     });
 
     const dto = await toSummaryDto(duplicate, 0, { canEdit: true, canDelete: true }, req.userId!);
+    await logActivity(req.userId!, "Duplicated form", source.title);
     res.status(201).json({ form: { ...dto, lookupDatasets: duplicate.lookupDatasets as unknown as LookupDataset[] } });
   }),
 );
@@ -544,6 +555,7 @@ formsRouter.delete(
   asyncHandler(async (req, res) => {
     const form = await loadAccessibleForm(req.params.id, req.userId!, "delete");
     await prisma.form.delete({ where: { id: form.id } });
+    await logActivity(req.userId!, "Deleted form", form.title);
     res.status(204).send();
   }),
 );
@@ -587,6 +599,7 @@ formsRouter.put(
       }),
     ]);
 
+    await logActivity(req.userId!, "Edited form", form.title, { coalesce: true });
     const fields = await liveFields(form.id);
     res.json({ fields: fields.map(toFieldDto), idMap: Object.fromEntries(idMap) });
   }),
@@ -603,6 +616,7 @@ formsRouter.delete(
       throw new HttpError(404, "Response not found");
     }
     await prisma.response.delete({ where: { id: response.id } });
+    await logActivity(req.userId!, "Deleted a response", form.title);
     res.status(204).send();
   }),
 );
@@ -638,6 +652,7 @@ formsRouter.patch(
       },
     });
     if (count === 0) throw new HttpError(409, "This response has already been decided");
+    await logActivity(req.userId!, body.decision === "APPROVED" ? "Approved a response" : "Rejected a response", form.title);
     const updated = await prisma.response.findUniqueOrThrow({
       where: { id: response.id },
       include: { answers: true, decidedBy: { select: { name: true } } },

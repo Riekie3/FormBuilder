@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, History, Plus, Trash2 } from "lucide-react";
 import { AuthGate } from "@/components/AuthGate";
 import { DashboardShell } from "@/components/DashboardShell";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -319,6 +319,9 @@ function AdminContent() {
           <ArrowLeft size={18} />
         </Link>
         <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">Admin</h1>
+        <Link href="/dashboard/admin/activity" className="btn-secondary ml-auto text-sm">
+          <History size={16} /> Activity log
+        </Link>
       </div>
 
       {error && <p className="mb-4 text-sm text-red-600 dark:text-red-400">{error}</p>}

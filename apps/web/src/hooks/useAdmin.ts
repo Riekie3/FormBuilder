@@ -78,7 +78,7 @@ export function useAdmin() {
   );
 
   const updateUser = useCallback(
-    async (id: string, data: { name?: string; email?: string; password?: string; isSuperAdmin?: boolean; active?: boolean }) => {
+    async (id: string, data: { name?: string; email?: string; password?: string; isSuperAdmin?: boolean; active?: boolean; resetTwoFactor?: boolean }) => {
       const res = await authFetch(`/api/admin/users/${id}`, { method: "PATCH", body: JSON.stringify(data) });
       if (!res.ok) throw new Error(await parseErrorBody(res, "Couldn't save user"));
       await reload();

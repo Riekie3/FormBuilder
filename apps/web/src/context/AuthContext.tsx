@@ -7,7 +7,9 @@ import { API_URL } from "@/lib/config";
 interface AuthContextValue {
   user: AuthUserDto | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  // Resolves to false when a two-factor code is needed as well.
+  login: (email: string, password: string, code?: string) => Promise<boolean>;
+  reloadUser: () => Promise<void>;
   logout: () => Promise<void>;
   authFetch: (path: string, init?: RequestInit) => Promise<Response>;
 }
@@ -81,18 +83,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string, code?: string) => {
     const res = await fetch(`${API_URL}/api/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, code }),
     });
     if (!res.ok) throw new Error(await parseError(res));
     const body = await res.json();
+    if (body.twoFactorRequired) return false;
     accessTokenRef.current = body.accessToken;
     setUser(body.user);
+    return true;
   }, []);
+
+  const reloadUser = useCallback(async () => {
+    const res = await authFetch("/api/auth/me");
+    if (res.ok) setUser((await res.json()).user);
+  }, [authFetch]);
 
   const logout = useCallback(async () => {
     await fetch(`${API_URL}/api/auth/logout`, { method: "POST", credentials: "include" });
@@ -101,7 +110,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, authFetch }}>
+    <AuthContext.Provider value={{ user, loading, login, logout, authFetch, reloadUser }}>
       {children}
     </AuthContext.Provider>
   );

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { AuthGate } from "@/components/AuthGate";
 import { DashboardShell } from "@/components/DashboardShell";
+import { TwoFactorSection } from "@/components/TwoFactorSection";
 import { useAuth } from "@/context/AuthContext";
 
 function AccountContent() {
@@ -77,6 +78,7 @@ function AccountContent() {
           Change password
         </button>
       </form>
+      <TwoFactorSection />
     </div>
   );
 }

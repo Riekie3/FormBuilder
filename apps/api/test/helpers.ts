@@ -26,6 +26,7 @@ export async function resetDb() {
   await prisma.role.deleteMany();
   await prisma.department.deleteMany();
   await prisma.refreshToken.deleteMany();
+  await prisma.activityLog.deleteMany();
   await prisma.user.deleteMany();
 }
 

@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { displayAnswerValue, isLayoutField, type FieldDto, type FormStatsDto, type ResponseDto } from "@sfb/shared";
 import { prisma } from "../lib/prisma";
+import { logActivity } from "../lib/activity";
 import { asyncHandler, HttpError } from "../middleware/errorHandler";
 import { archiveOldResponses } from "../lib/archive";
 import { toCsv } from "../lib/csv";
@@ -142,6 +143,7 @@ responsesRouter.get(
       excel ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "text/csv; charset=utf-8",
     );
     res.setHeader("Content-Disposition", `attachment; filename="${form.slug}-responses.${extension}"`);
+    await logActivity(req.userId!, "Exported responses", `${form.title} (${rows.length}, ${extension})`);
     res.send(excel ? toXlsx(headers, rows) : toCsv(headers, rows as string[][]));
   }),
 );
@@ -166,6 +168,7 @@ responsesRouter.post(
     const form = await loadAccessibleForm(req.params.id, req.userId!, "edit");
     await loadResponse(form.id, req.params.responseId);
     await prisma.response.update({ where: { id: req.params.responseId }, data: { archivedAt: null, keepActive: true } });
+    await logActivity(req.userId!, "Restored a response", form.title);
     res.status(204).send();
   }),
 );

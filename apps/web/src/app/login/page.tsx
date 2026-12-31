@@ -9,6 +9,8 @@ export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [needsCode, setNeedsCode] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -17,8 +19,8 @@ export default function LoginPage() {
     setError(null);
     setSubmitting(true);
     try {
-      await login(email, password);
-      router.push("/dashboard");
+      if (await login(email, password, needsCode ? code : undefined)) router.push("/dashboard");
+      else setNeedsCode(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
     } finally {
@@ -63,6 +65,25 @@ export default function LoginPage() {
               placeholder="••••••••"
             />
           </div>
+
+          {needsCode && (
+            <div>
+              <label className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300" htmlFor="code">
+                Code from your authenticator app
+              </label>
+              <input
+                id="code"
+                required
+                autoFocus
+                autoComplete="one-time-code"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                className="input-field"
+                placeholder="123456"
+              />
+              <p className="mt-1 text-xs text-slate-400">Lost your phone? Enter a recovery code.</p>
+            </div>
+          )}
 
           {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
 

@@ -6,7 +6,7 @@ import { Plus } from "lucide-react";
 import type { AdminUserDto } from "@sfb/shared";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 
-type Update = { name?: string; email?: string; password?: string; isSuperAdmin?: boolean; active?: boolean };
+type Update = { name?: string; email?: string; password?: string; isSuperAdmin?: boolean; active?: boolean; resetTwoFactor?: boolean };
 
 interface Props {
   users: AdminUserDto[];
@@ -34,13 +34,14 @@ function EditUser({
   const [isSuperAdmin, setIsSuperAdmin] = useState(user.isSuperAdmin);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [resetTwoFactor, setResetTwoFactor] = useState(false);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
     setError(null);
     try {
-      await onSave({ name, email, ...(isSelf ? {} : { isSuperAdmin, password: password || undefined }) });
+      await onSave({ name, email, ...(isSelf ? {} : { isSuperAdmin, password: password || undefined, resetTwoFactor: resetTwoFactor || undefined }) });
     } catch (err) {
       setError(message(err));
       setSaving(false);
@@ -77,6 +78,12 @@ function EditUser({
             <input type="checkbox" checked={isSuperAdmin} onChange={(e) => setIsSuperAdmin(e.target.checked)} className="h-4 w-4 accent-brand-500" />
             Admin
           </label>
+          {user.twoFactor && (
+            <label className="flex items-center gap-1.5">
+              <input type="checkbox" checked={resetTwoFactor} onChange={(e) => setResetTwoFactor(e.target.checked)} className="h-4 w-4 accent-brand-500" />
+              Reset 2FA (lost phone)
+            </label>
+          )}
         </div>
       )}
       {error && <p className="text-red-600 dark:text-red-400">{error}</p>}
@@ -161,6 +168,7 @@ export function UsersSection({ users, selfId, onCreate, onUpdate }: Props) {
                   {u.name}{" "}
                   <span className="text-slate-400">
                     ({u.email}){u.isSuperAdmin ? " · admin" : ""}
+                    {u.twoFactor ? " · 2FA" : ""}
                     {u.active ? "" : " · deactivated"}
                   </span>
                 </span>

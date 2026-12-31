@@ -1,4 +1,5 @@
-import { Router } from "express";
+import { Router, type Request } from "express";
+import type { User } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
@@ -9,6 +10,10 @@ import { requireAuth } from "../middleware/auth";
 import { authRateLimit } from "../middleware/rateLimit";
 import { env } from "../env";
 import { findUserByEmail, hashPassword, passwordSchema, revokeSessions } from "../lib/users";
+import { logActivity } from "../lib/activity";
+import { checkSecondFactor, newRecoveryCodes, NO_TWO_FACTOR } from "../lib/twoFactor";
+import { matchStep, newSecret, open, seal } from "../lib/totp";
+import QRCode from "qrcode";
 import type { AuthUserDto } from "@sfb/shared";
 
 export const authRouter = Router();
@@ -21,6 +26,8 @@ const REUSE_GRACE_MS = 10_000;
 const loginSchema = z.object({
   email: z.string().trim().email(),
   password: z.string().min(1),
+  // From an authenticator app, or a recovery code.
+  code: z.string().trim().max(40).optional(),
 });
 
 function refreshCookieOptions() {
@@ -46,8 +53,21 @@ async function issueTokens(userId: string, familyId?: string) {
   return { accessToken, refreshToken };
 }
 
-function toAuthUserDto(user: { id: string; name: string; email: string; isSuperAdmin: boolean }): AuthUserDto {
-  return { id: user.id, name: user.name, email: user.email, isSuperAdmin: user.isSuperAdmin };
+function toAuthUserDto(user: User): AuthUserDto {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    isSuperAdmin: user.isSuperAdmin,
+    twoFactorEnabled: Boolean(user.totpSecret),
+  };
+}
+
+// The sign-in the request's cookie belongs to, if it is this user's.
+async function currentFamily(req: Request, userId: string) {
+  const token = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
+  const stored = token ? await prisma.refreshToken.findUnique({ where: { tokenHash: sha256Hex(token) } }) : null;
+  return stored?.userId === userId ? stored.familyId : undefined;
 }
 
 authRouter.post(
@@ -69,9 +89,14 @@ authRouter.post(
     if (user.deactivatedAt) {
       throw new HttpError(403, "This account has been deactivated");
     }
+    if (user.totpSecret) {
+      if (!body.code) return void res.json({ twoFactorRequired: true });
+      await checkSecondFactor(user, body.code);
+    }
 
     const { accessToken, refreshToken } = await issueTokens(user.id);
     res.cookie(REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions());
+    await logActivity(user.id, "Signed in");
     res.json({ user: toAuthUserDto(user), accessToken });
   }),
 );
@@ -99,7 +124,7 @@ authRouter.post(
         where: { familyId: stored.familyId, revokedAt: null },
         data: { revokedAt: new Date() },
       });
-      console.warn(`Refresh token reuse: ended a sign-in for user ${stored.userId}`);
+      await logActivity(stored.userId, "Sign-in ended: old login token reused");
       res.clearCookie(REFRESH_COOKIE_NAME, { path: REFRESH_COOKIE_PATH });
       throw new HttpError(401, "Refresh token is invalid or expired");
     }
@@ -152,9 +177,72 @@ authRouter.post(
       throw new HttpError(400, "Your current password is wrong");
     }
     await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(body.newPassword) } });
-    const token = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
-    const current = token ? await prisma.refreshToken.findUnique({ where: { tokenHash: sha256Hex(token) } }) : null;
-    await revokeSessions(user.id, current?.userId === user.id ? current.familyId : undefined);
+    await revokeSessions(user.id, await currentFamily(req, user.id));
+    await logActivity(user.id, "Changed their password");
+    res.status(204).send();
+  }),
+);
+
+// --- Two-factor sign-in ------------------------------------------------------
+
+// A borrowed, signed-in browser must not be able to change these.
+async function confirmPassword(userId: string, password: string) {
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+  if (!(await bcrypt.compare(password, user.passwordHash))) throw new HttpError(400, "Your password is wrong");
+  return user;
+}
+
+authRouter.post(
+  "/2fa/setup",
+  authRateLimit,
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const { password } = z.object({ password: z.string().min(1) }).parse(req.body);
+    const user = await confirmPassword(req.userId!, password);
+    if (user.totpSecret) throw new HttpError(409, "Two-factor sign-in is already on");
+
+    const secret = newSecret();
+    await prisma.user.update({ where: { id: user.id }, data: { totpPending: seal(secret) } });
+    const label = encodeURIComponent(`Smart Form Builder:${user.email}`);
+    const uri = `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent("Smart Form Builder")}`;
+    res.json({ secret, qr: await QRCode.toDataURL(uri, { margin: 1, width: 200 }) });
+  }),
+);
+
+authRouter.post(
+  "/2fa/enable",
+  authRateLimit,
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const { code } = z.object({ code: z.string().trim() }).parse(req.body);
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: req.userId } });
+    const secret = user.totpPending ? open(user.totpPending) : null;
+    if (user.totpSecret || !secret) throw new HttpError(409, "Start setting up two-factor sign-in again");
+    const step = matchStep(secret, code);
+    if (step === null) throw new HttpError(400, "That code isn't right. Check your phone's clock and try the next one.");
+
+    const { codes, hashes } = newRecoveryCodes();
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { ...NO_TWO_FACTOR, totpSecret: user.totpPending, totpLastStep: step, recoveryCodes: hashes },
+    });
+    await revokeSessions(user.id, await currentFamily(req, user.id));
+    await logActivity(user.id, "Turned on 2FA");
+    res.json({ recoveryCodes: codes });
+  }),
+);
+
+authRouter.post(
+  "/2fa/disable",
+  authRateLimit,
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const body = z.object({ password: z.string().min(1), code: z.string().trim().min(1).max(40) }).parse(req.body);
+    const user = await confirmPassword(req.userId!, body.password);
+    if (!user.totpSecret) throw new HttpError(409, "Two-factor sign-in is already off");
+    await checkSecondFactor(user, body.code);
+    await prisma.user.update({ where: { id: user.id }, data: NO_TWO_FACTOR });
+    await logActivity(user.id, "Turned off 2FA");
     res.status(204).send();
   }),
 );
