@@ -24,7 +24,7 @@ auto-archive. See
 
 ## Stack
 
-- **apps/web** — Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS, react-dnd
+- **apps/web** — Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS, react-dnd
 - **apps/api** — Node.js, Express, TypeScript, Prisma, PostgreSQL, JWT auth
 - **packages/shared** — TypeScript types shared by both apps
 
@@ -961,7 +961,9 @@ run dev:web` restart.)
 - ✅ Automated checks on every push: lint, typecheck, tests, both builds, and
   a Docker start-up check (`.github/workflows/ci.yml`). Locally: `npm run lint`,
   `npm run typecheck`, `npm test`
-- Upgrade to Next.js 16; detect reuse of an old login token
+- ✅ Next.js 16 upgrade
+- ✅ Reused login tokens are detected: replaying an exchanged token ends that
+  sign-in
 - OAuth login, 2FA
 - S3-compatible file storage — unlocks File/Image Upload (Phase 4) and
   **Video reference support** (SOW 2.7 — embed/reference example product

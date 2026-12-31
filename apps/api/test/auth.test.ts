@@ -3,6 +3,7 @@ import request from "supertest";
 import { app, resetDb } from "./helpers";
 import { createApp } from "../src/app";
 import { createUser } from "../src/lib/users";
+import { prisma } from "../src/lib/prisma";
 
 beforeEach(async () => {
   await resetDb();
@@ -33,18 +34,42 @@ describe("auth", () => {
     expect(res.status).toBe(401);
   });
 
-  it("rotates the refresh token and rejects the old one on replay", async () => {
-    const agent = request.agent(app);
-    const registerRes = await agent.post("/api/auth/register").send(credentials);
-    const originalCookie = registerRes.headers["set-cookie"];
+  // Signs in and exchanges the first token once, returning both cookies.
+  async function rotated() {
+    const login = await request(app).post("/api/auth/register").send(credentials);
+    const first: string[] = [login.headers["set-cookie"]].flat() as string[];
+    const res = await refresh(first);
+    expect(res.status).toBe(200);
+    return { first, second: [res.headers["set-cookie"]].flat() as string[] };
+  }
+  const refresh = (cookie: string[]) => request(app).post("/api/auth/refresh").set("Cookie", cookie);
+  const age = () =>
+    prisma.refreshToken.updateMany({
+      where: { rotatedAt: { not: null } },
+      data: { rotatedAt: new Date(Date.now() - 60_000) },
+    });
 
-    const refreshRes = await agent.post("/api/auth/refresh").send();
-    expect(refreshRes.status).toBe(200);
-    expect(refreshRes.body.accessToken).toBeTypeOf("string");
+  it("lets a just-exchanged token through, for tabs that raced", async () => {
+    const { first, second } = await rotated();
+    expect((await refresh(first)).status).toBe(200);
+    expect((await refresh(second)).status).toBe(200);
+  });
 
-    // Replaying the pre-rotation cookie must now fail — it was revoked.
-    const staleRes = await request(app).post("/api/auth/refresh").set("Cookie", originalCookie);
-    expect(staleRes.status).toBe(401);
+  it("ends the whole sign-in when an old token is reused, and only that one", async () => {
+    const { first, second } = await rotated();
+    const elsewhere = await request(app).post("/api/auth/login").send(credentials);
+    await age();
+
+    expect((await refresh(first)).status).toBe(401);
+    expect((await refresh(second)).status).toBe(401);
+    expect((await refresh([elsewhere.headers["set-cookie"]].flat() as string[])).status).toBe(200);
+  });
+
+  it("does not revive a signed-out token inside the grace period", async () => {
+    const { first, second } = await rotated();
+    await request(app).post("/api/auth/logout").set("Cookie", second);
+    expect((await refresh(first)).status).toBe(401);
+    expect((await refresh(second)).status).toBe(401);
   });
 
   it("rejects /me without a bearer token", async () => {

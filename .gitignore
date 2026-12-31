@@ -10,3 +10,4 @@ build/
 coverage/
 apps/api/.pgdata/
 *.tsbuildinfo
+apps/web/next-env.d.ts

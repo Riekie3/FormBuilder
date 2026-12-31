@@ -15,6 +15,8 @@ export const authRouter = Router();
 
 const REFRESH_COOKIE_NAME = "sfb_refresh";
 const REFRESH_COOKIE_PATH = "/api/auth";
+// Two tabs, or a reload, can send a token that was exchanged moments ago.
+const REUSE_GRACE_MS = 10_000;
 
 const loginSchema = z.object({
   email: z.string().trim().email(),
@@ -31,13 +33,14 @@ function refreshCookieOptions() {
   };
 }
 
-async function issueTokens(userId: string) {
+// Pass the family when exchanging a token; signing in starts a new one.
+async function issueTokens(userId: string, familyId?: string) {
   const accessToken = signAccessToken(userId);
   const refreshToken = generateOpaqueToken();
   const expiresAt = new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
 
   await prisma.refreshToken.create({
-    data: { userId, tokenHash: sha256Hex(refreshToken), expiresAt },
+    data: { userId, familyId, tokenHash: sha256Hex(refreshToken), expiresAt },
   });
 
   return { accessToken, refreshToken };
@@ -89,9 +92,20 @@ authRouter.post(
       throw new HttpError(401, "Refresh token is invalid or expired");
     }
 
-    // Rotate: revoke the used token and issue a fresh pair. Two tabs can send
-    // the same token at once; both are let through, but it is revoked once.
-    await prisma.refreshToken.updateMany({ where: { id: stored.id, revokedAt: null }, data: { revokedAt: new Date() } });
+    // An exchanged token coming back later means two parties hold it, and we
+    // can't tell which is the owner: end that sign-in for both.
+    if (stored.rotatedAt && Date.now() - stored.rotatedAt.getTime() > REUSE_GRACE_MS) {
+      await prisma.refreshToken.updateMany({
+        where: { familyId: stored.familyId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      console.warn(`Refresh token reuse: ended a sign-in for user ${stored.userId}`);
+      res.clearCookie(REFRESH_COOKIE_NAME, { path: REFRESH_COOKIE_PATH });
+      throw new HttpError(401, "Refresh token is invalid or expired");
+    }
+
+    // Rotate. The first exchange sets the time the grace period counts from.
+    await prisma.refreshToken.updateMany({ where: { id: stored.id, rotatedAt: null }, data: { rotatedAt: new Date() } });
 
     const user = await prisma.user.findUnique({ where: { id: stored.userId } });
     if (!user || user.deactivatedAt) {
@@ -99,7 +113,7 @@ authRouter.post(
       throw new HttpError(401, "This account is no longer active");
     }
 
-    const { accessToken, refreshToken } = await issueTokens(user.id);
+    const { accessToken, refreshToken } = await issueTokens(user.id, stored.familyId);
     res.cookie(REFRESH_COOKIE_NAME, refreshToken, refreshCookieOptions());
     res.json({ user: toAuthUserDto(user), accessToken });
   }),
@@ -110,11 +124,14 @@ authRouter.post(
   asyncHandler(async (req, res) => {
     const token = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
     if (token) {
-      const tokenHash = sha256Hex(token);
-      await prisma.refreshToken.updateMany({
-        where: { tokenHash, revokedAt: null },
-        data: { revokedAt: new Date() },
-      });
+      // The whole sign-in, including anything still inside the grace period.
+      const stored = await prisma.refreshToken.findUnique({ where: { tokenHash: sha256Hex(token) } });
+      if (stored) {
+        await prisma.refreshToken.updateMany({
+          where: { familyId: stored.familyId, revokedAt: null },
+          data: { revokedAt: new Date() },
+        });
+      }
     }
     res.clearCookie(REFRESH_COOKIE_NAME, { path: REFRESH_COOKIE_PATH });
     res.status(204).send();
@@ -136,7 +153,8 @@ authRouter.post(
     }
     await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await hashPassword(body.newPassword) } });
     const token = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
-    await revokeSessions(user.id, token ? sha256Hex(token) : undefined);
+    const current = token ? await prisma.refreshToken.findUnique({ where: { tokenHash: sha256Hex(token) } }) : null;
+    await revokeSessions(user.id, current?.userId === user.id ? current.familyId : undefined);
     res.status(204).send();
   }),
 );

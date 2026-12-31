@@ -117,10 +117,16 @@ model RefreshToken {
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt DateTime
+  // Shared by every token descended from one sign-in.
+  familyId  String    @default(dbgenerated("gen_random_uuid()::text"))
+  // Exchanged for a newer token. Kept until expiry so a later reuse is noticed.
+  rotatedAt DateTime?
+  // Ended: signed out, password changed, deactivated or reused.
   revokedAt DateTime?
   createdAt DateTime @default(now())
 
   @@index([userId])
+  @@index([familyId])
 }
 
 model Form {

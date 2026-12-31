@@ -40,13 +40,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return fetch(`${API_URL}${path}`, { ...init, headers, credentials: "include" });
   }, []);
 
-  const refresh = useCallback(async (): Promise<boolean> => {
-    const res = await fetch(`${API_URL}/api/auth/refresh`, { method: "POST", credentials: "include" });
-    if (!res.ok) return false;
-    const body = await res.json();
-    accessTokenRef.current = body.accessToken;
-    setUser(body.user);
-    return true;
+  // Requests that expire together share one refresh.
+  const refreshingRef = useRef<Promise<boolean> | null>(null);
+
+  const refresh = useCallback((): Promise<boolean> => {
+    refreshingRef.current ??= (async () => {
+      const res = await fetch(`${API_URL}/api/auth/refresh`, { method: "POST", credentials: "include" });
+      if (!res.ok) return false;
+      const body = await res.json();
+      accessTokenRef.current = body.accessToken;
+      setUser(body.user);
+      return true;
+    })().finally(() => {
+      refreshingRef.current = null;
+    });
+    return refreshingRef.current;
   }, []);
 
   const authFetch = useCallback(

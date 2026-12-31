@@ -22,10 +22,10 @@ export function hashPassword(password: string) {
   return bcrypt.hash(password, 12);
 }
 
-// Signs an account out everywhere, optionally keeping the session in use.
-export function revokeSessions(userId: string, keepTokenHash?: string) {
+// Signs an account out everywhere, optionally keeping one sign-in.
+export function revokeSessions(userId: string, keepFamilyId?: string) {
   return prisma.refreshToken.updateMany({
-    where: { userId, revokedAt: null, ...(keepTokenHash ? { tokenHash: { not: keepTokenHash } } : {}) },
+    where: { userId, revokedAt: null, ...(keepFamilyId ? { familyId: { not: keepFamilyId } } : {}) },
     data: { revokedAt: new Date() },
   });
 }
