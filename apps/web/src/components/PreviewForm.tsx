@@ -108,7 +108,7 @@ export function PreviewForm({
       }
       return Object.keys(updates).length ? { ...prev, ...updates } : prev;
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [fields]);
 
   // Recompute Calculation fields whenever an input changes. Only writes back
@@ -125,7 +125,7 @@ export function PreviewForm({
       }
       return Object.keys(updates).length ? { ...prev, ...updates } : prev;
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [values, fields]);
 
   // Computed once over the whole form, not per-page — a Section's scope

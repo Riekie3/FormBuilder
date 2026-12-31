@@ -958,7 +958,9 @@ run dev:web` restart.)
   can change their own. Deactivating signs the person out at once and keeps
   their forms
 - Admin panel: storage, logs, system settings, email templates
-- Automated checks on every push (tests, typecheck, lint)
+- ✅ Automated checks on every push: lint, typecheck, tests, both builds, and
+  a Docker start-up check (`.github/workflows/ci.yml`). Locally: `npm run lint`,
+  `npm run typecheck`, `npm test`
 - Upgrade to Next.js 16; detect reuse of an old login token
 - OAuth login, 2FA
 - S3-compatible file storage — unlocks File/Image Upload (Phase 4) and

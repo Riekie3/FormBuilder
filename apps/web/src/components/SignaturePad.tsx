@@ -83,7 +83,7 @@ export function SignaturePad({ value, onChange, disabled }: Props) {
       canvas.removeEventListener("touchmove", move);
       canvas.removeEventListener("touchend", end);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [disabled]);
 
   function clear() {

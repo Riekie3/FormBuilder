@@ -14,7 +14,7 @@ import {
 } from "../lib/permissions";
 import { FIELD_TYPES, remapFieldRefs } from "@sfb/shared";
 import type { FieldDto, FormDetailDto, FormSummaryDto, LookupDataset, ResponseDto } from "@sfb/shared";
-import type { Field as PrismaField, Form as PrismaForm, Prisma } from "@prisma/client";
+import type { Field as PrismaField, Prisma } from "@prisma/client";
 
 import { FORM_INCLUDE, liveFields, loadAccessibleForm, toFieldDto, type FormWithRelations } from "../lib/formAccess";
 import { responsesRouter } from "./responses.routes";

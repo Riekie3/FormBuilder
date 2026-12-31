@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Lint, typecheck, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: smart_form_builder_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/smart_form_builder_test
+      # Throwaway values: they only ever sign tokens inside this job.
+      JWT_ACCESS_SECRET: ci-only-access-secret-not-used-anywhere-else
+      JWT_REFRESH_SECRET: ci-only-refresh-secret-not-used-anywhere-else
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run prisma:generate
+      - run: npm exec --workspace apps/api -- prisma migrate deploy
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build:api
+      - run: npm run build:web
+
+  docker:
+    name: Docker images start and serve
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      JWT_ACCESS_SECRET: ci-only-access-secret-not-used-anywhere-else
+      JWT_REFRESH_SECRET: ci-only-refresh-secret-not-used-anywhere-else
+      ADMIN_EMAIL: ci-admin@example.com
+      ADMIN_PASSWORD: ci-only-admin-password
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose up --build --detach
+      # Through nginx: the sign-in page from the web container, then a real
+      # login, which needs the API, the database and its migrations.
+      - name: Check the running app
+        run: |
+          curl --fail --silent --show-error --retry 30 --retry-delay 3 --retry-all-errors http://localhost/login > /dev/null
+          curl --fail --silent --show-error --retry 30 --retry-delay 3 --retry-all-errors \
+            --header 'Content-Type: application/json' \
+            --data "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$ADMIN_PASSWORD\"}" \
+            http://localhost/api/auth/login > /dev/null
+      - if: failure()
+        run: docker compose logs
